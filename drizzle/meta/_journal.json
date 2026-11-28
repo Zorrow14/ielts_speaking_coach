@@ -50,6 +50,13 @@
       "when": 1795800289567,
       "tag": "0006_perfect_gorgon",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1795891254641,
+      "tag": "0007_overall_core",
+      "breakpoints": true
     }
   ]
 }

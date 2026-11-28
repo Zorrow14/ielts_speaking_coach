@@ -73,6 +73,7 @@ function evaluationFixture(): Evaluation {
 const scoredFixture: Scored = {
   bands: { fluency: 6, lexical: 6, grammar: 6, pronunciation: 6 },
   overall: 6,
+  overallCore: 6,
   guardrails: [],
 };
 

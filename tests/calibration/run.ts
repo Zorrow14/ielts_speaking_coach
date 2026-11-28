@@ -42,6 +42,8 @@ type RunResult = {
   lexical: number | null;
   grammar: number | null;
   overall: number | null;
+  /** Fluency, Lexical and Grammar only. Reported, never judged on. */
+  overallCore: number | null;
   pronunciationBand: number | null;
   pronunciationConfidence: string;
   evidenceCounts: Record<string, number>;
@@ -75,6 +77,7 @@ async function runFixture(fixture: Fixture, seed: number): Promise<RunResult> {
       lexical: scored?.bands.lexical ?? null,
       grammar: scored?.bands.grammar ?? null,
       overall: scored?.overall ?? null,
+      overallCore: scored?.overallCore ?? null,
       pronunciationBand: evaluation.pronunciation.band,
       pronunciationConfidence: evaluation.pronunciation.confidence,
       evidenceCounts: {
@@ -93,6 +96,7 @@ async function runFixture(fixture: Fixture, seed: number): Promise<RunResult> {
       lexical: null,
       grammar: null,
       overall: null,
+      overallCore: null,
       pronunciationBand: null,
       pronunciationConfidence: "error",
       evidenceCounts: {},
@@ -145,6 +149,7 @@ async function main() {
     fixture: Fixture;
     runs: RunResult[];
     meanOverall: number | null;
+    meanCore: number | null;
   }> = [];
 
   for (const fixture of FIXTURES) {
@@ -156,11 +161,12 @@ async function main() {
       await sleep(DELAY_MS);
     }
     const meanOverall = mean(runs.map((r) => r.overall));
-    summaries.push({ fixture, runs, meanOverall });
+    const meanCore = mean(runs.map((r) => r.overallCore));
+    summaries.push({ fixture, runs, meanOverall, meanCore });
 
     console.log(`--- ${fixture.id}  (Part ${fixture.part}, intended ${fixture.intended.toFixed(1)})`);
     console.log(`    ${fixture.note}`);
-    console.log("    run |  F    L    G   | ovr | ev(F/L/G) | err sent | types");
+    console.log("    run |  F    L    G   | ovr | core | ev(F/L/G) | err sent | types");
     runs.forEach((result, index) => {
       if (result.error) {
         console.log(`      ${index + 1} | FAILED: ${result.error}`);
@@ -168,7 +174,7 @@ async function main() {
       }
       const ev = `${result.evidenceCounts.fluency}/${result.evidenceCounts.lexical}/${result.evidenceCounts.grammar}`;
       console.log(
-        `      ${index + 1} | ${fmt(result.fluency)} ${fmt(result.lexical)} ${fmt(result.grammar)} |${fmt(result.overall)} | ${ev.padEnd(9)} | ${String(`${result.sentencesWithErrors}/${result.sentencesTotal}`).padEnd(8)} | ${result.errorTypes.join(",")}`,
+        `      ${index + 1} | ${fmt(result.fluency)} ${fmt(result.lexical)} ${fmt(result.grammar)} |${fmt(result.overall)} | ${fmt(result.overallCore)} | ${ev.padEnd(9)} | ${String(`${result.sentencesWithErrors}/${result.sentencesTotal}`).padEnd(8)} | ${result.errorTypes.join(",")}`,
       );
     });
 
@@ -176,7 +182,7 @@ async function main() {
       (key) => `${key[0].toUpperCase()}=${spread(runs.map((r) => r[key])) ?? "n/a"}`,
     ).join("  ");
     console.log(
-      `    spread: ${spreads}  overall=${spread(runs.map((r) => r.overall)) ?? "n/a"}  mean overall=${fmt(meanOverall, 2).trim()}`,
+      `    spread: ${spreads}  overall=${spread(runs.map((r) => r.overall)) ?? "n/a"}  mean overall=${fmt(meanOverall, 2).trim()}  mean core=${fmt(meanCore, 2).trim()}`,
     );
 
     const badPronunciation = runs.filter(
@@ -208,15 +214,17 @@ async function main() {
   console.log("SUMMARY");
   console.log("=".repeat(72));
   console.log("");
-  console.log("fixture                      part  intended  mean overall  delta  max spread");
-  for (const { fixture, runs, meanOverall } of summaries) {
+  // "mean core" (no pronunciation) is reported alongside, but the inflation
+  // and ordering checks below stay on overall, the stored headline number.
+  console.log("fixture                      part  intended  mean overall  mean core  delta  max spread");
+  for (const { fixture, runs, meanOverall, meanCore } of summaries) {
     const delta = meanOverall === null ? null : meanOverall - fixture.intended;
     const maxSpread = Math.max(
       ...CRITERIA.map((key) => spread(runs.map((r) => r[key])) ?? 0),
       spread(runs.map((r) => r.overall)) ?? 0,
     );
     console.log(
-      `${fixture.id.padEnd(28)} ${fixture.part}     ${fixture.intended.toFixed(1)}       ${fmt(meanOverall, 2)}      ${delta === null ? " -- " : (delta >= 0 ? "+" : "") + delta.toFixed(2)}   ${maxSpread.toFixed(1)}`,
+      `${fixture.id.padEnd(28)} ${fixture.part}     ${fixture.intended.toFixed(1)}       ${fmt(meanOverall, 2)}      ${fmt(meanCore, 2)}     ${delta === null ? " -- " : (delta >= 0 ? "+" : "") + delta.toFixed(2)}   ${maxSpread.toFixed(1)}`,
     );
   }
   console.log("");

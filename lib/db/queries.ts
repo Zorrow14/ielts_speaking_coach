@@ -14,7 +14,11 @@ import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { getDb } from "./index";
 import { answers, feedback, mistakes, sessions } from "./schema";
 import { evaluationSchema, type Evaluation, type Part } from "../schemas";
-import { buildResultView, type ResultView } from "../result-view";
+import {
+  buildResultView,
+  type ResultView,
+  type ScoresForView,
+} from "../result-view";
 import type { Scored } from "../scoring";
 import type { EvaluationProvenance } from "../gemini";
 
@@ -126,6 +130,7 @@ export async function saveEvaluation(input: {
         bands.pronunciation === null ? null : bands.pronunciation.toFixed(1),
       pronunciationConfidence: input.evaluation.pronunciation.confidence,
       overall: input.scored.overall.toFixed(1),
+      overallCore: input.scored.overallCore.toFixed(1),
       strengths: input.evaluation.strengths,
       nextSteps: input.evaluation.next_steps,
       evidence: {
@@ -166,7 +171,13 @@ export type HistorySession = {
   topic: string | null;
   startedAt: Date;
   answerCount: number;
+  /** Mean of the answers' overall bands, all four criteria. Unchanged. */
   overall: string | null;
+  /**
+   * Mean of overall_core over the answers that have it. Null when none of the
+   * session's rows have been backfilled yet.
+   */
+  overallCore: string | null;
 };
 
 /** Session list for the history page: newest first. */
@@ -183,6 +194,7 @@ export async function listSessions(
       startedAt: sessions.startedAt,
       answerCount: sql<number>`count(distinct ${answers.id})::int`,
       overall: sql<string | null>`round(avg(${feedback.overall}), 1)::text`,
+      overallCore: sql<string | null>`round(avg(${feedback.overallCore}), 1)::text`,
     })
     .from(sessions)
     .leftJoin(
@@ -251,6 +263,7 @@ export async function getSession(
       grammar: feedback.grammar,
       pronunciationEst: feedback.pronunciationEst,
       overall: feedback.overall,
+      overallCore: feedback.overallCore,
       guardrails: feedback.guardrails,
       promptVersion: feedback.promptVersion,
       model: feedback.model,
@@ -292,6 +305,7 @@ function rebuildView(row: {
   grammar: string | null;
   pronunciationEst: string | null;
   overall: string | null;
+  overallCore: string | null;
   guardrails: Array<{ code: string; message: string }> | null;
   promptVersion: string | null;
   model: string | null;
@@ -313,8 +327,11 @@ function rebuildView(row: {
           row.pronunciationEst === null ? null : Number(row.pronunciationEst),
       },
       overall: Number(row.overall),
+      // Null until the 0007 backfill reaches this row: passed through as
+      // null rather than recomputed here, so "not computed" stays visible.
+      overallCore: row.overallCore === null ? null : Number(row.overallCore),
       guardrails: (row.guardrails ?? []) as Scored["guardrails"],
-    },
+    } satisfies ScoresForView,
     provenance: {
       promptVersion: row.promptVersion ?? "unknown",
       model: row.model ?? "unknown",
@@ -378,6 +395,7 @@ export async function getAnswerDetail(
       grammar: feedback.grammar,
       pronunciationEst: feedback.pronunciationEst,
       overall: feedback.overall,
+      overallCore: feedback.overallCore,
       guardrails: feedback.guardrails,
       promptVersion: feedback.promptVersion,
       model: feedback.model,
@@ -455,6 +473,7 @@ export async function getAnswerByClientToken(
       grammar: feedback.grammar,
       pronunciationEst: feedback.pronunciationEst,
       overall: feedback.overall,
+      overallCore: feedback.overallCore,
       guardrails: feedback.guardrails,
       promptVersion: feedback.promptVersion,
       model: feedback.model,

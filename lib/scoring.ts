@@ -93,8 +93,32 @@ export type Scored = {
    * it as the least reliable rather than dropping it.
    */
   overall: number;
+  /**
+   * The same rounding over Fluency, Lexical and Grammar ONLY. The number to
+   * track toward a target, because it does not rest on the pronunciation
+   * indicator, the least reliable of the four. Never replaces `overall`;
+   * both are stored. See computeOverallCore.
+   */
+  overallCore: number;
   guardrails: GuardrailNote[];
 };
+
+/**
+ * The overall without pronunciation: roundToHalfBand over the three criteria
+ * that can be judged from the transcript.
+ *
+ * Takes the FINAL bands (after guardrails), so a capped Part 2 fluency is
+ * capped here too. This is the one implementation: score() calls it for new
+ * answers, and scripts/backfill-overall-core.mts calls it for stored rows,
+ * so the two can never disagree about the arithmetic.
+ */
+export function computeOverallCore(bands: {
+  fluency: number;
+  lexical: number;
+  grammar: number;
+}): number {
+  return roundToHalfBand([bands.fluency, bands.lexical, bands.grammar]);
+}
 
 /**
  * Turns the model's four criterion bands into final bands plus an overall,
@@ -143,5 +167,10 @@ export function score(input: {
   const forAverage = [bands.fluency, bands.lexical, bands.grammar];
   if (bands.pronunciation !== null) forAverage.push(bands.pronunciation);
 
-  return { bands, overall: roundToHalfBand(forAverage), guardrails };
+  return {
+    bands,
+    overall: roundToHalfBand(forAverage),
+    overallCore: computeOverallCore(bands),
+    guardrails,
+  };
 }
