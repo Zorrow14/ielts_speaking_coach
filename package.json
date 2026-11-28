@@ -4,6 +4,7 @@
   "private": true,
   "scripts": {
     "dev": "next dev",
+    "prebuild": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/predeploy-check.mts",
     "build": "next build",
     "start": "next start",
     "lint": "eslint",
