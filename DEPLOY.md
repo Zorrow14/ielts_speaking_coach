@@ -272,7 +272,34 @@ populated tables:
 - **`0002`** drops and recreates the `mistake_category` enum, because phase 3
   replaced its values wholesale, and adds three `NOT NULL` columns with no
   default. It only succeeds while `feedback` and `mistakes` are empty.
-- Everything else (`0003`, `0004`, `0005`) is additive and safe on live data.
+- Everything else (`0003` to `0007`) is additive and safe on live data.
+
+### `0007_overall_core` and its backfill
+
+`0007` is one statement:
+
+```sql
+ALTER TABLE "feedback" ADD COLUMN "overall_core" numeric(2, 1);
+```
+
+It is nullable with no default: a metadata-only change in Postgres, with no
+table rewrite and no long lock. The code that is live today ignores the new
+column. Existing rows stay null until the backfill fills them:
+
+```powershell
+node scripts/backfill-overall-core.mts           # dry run: counts only
+node scripts/backfill-overall-core.mts --apply   # write
+```
+
+The backfill calls `computeOverallCore()` from `lib/scoring.ts`, the same
+function new answers use, rather than repeating the arithmetic in SQL. It only
+fills rows where the column is still null (checked again inside the `UPDATE`),
+never touches `overall`, and prints counts only. Re-running it is harmless.
+
+**Run it twice around the merge.** Answers recorded between the migration and
+the merge are saved by the old code, which does not write `overall_core`. One
+run after the migration, and one after the new code is live, picks those up.
+Until then they read as null ("not computed yet"), never as zero.
 
 `drizzle-kit` decides what to re-run by comparing the journal's `created_at`
 against each migration folder's timestamp, not by hash. It also normalises CRLF
@@ -283,7 +310,20 @@ will not match the stored one — that is expected, not corruption.
 
 ## 5. Post-deploy smoke test
 
-In order. Stop at the first failure; each one has a distinct cause.
+**Start with the automated half**, which needs no sign-in and no secret:
+
+```powershell
+npm run smoke -- https://ieltsspeakingcoach.vercel.app
+```
+
+It covers rows 1 to 4 below: health and schema counts, the security headers,
+the signed-out redirect, and a 401 JSON body from an API route. It prints a
+pass/fail table and exits non-zero on any failure. Then do the signed-in phone
+checklist in [`SMOKE_TEST.md`](SMOKE_TEST.md), which covers rows 5 to 9 on
+iPhone Safari, Android Chrome and desktop.
+
+The manual version of the same checks, in order. Stop at the first failure;
+each one has a distinct cause.
 
 | # | Check | Pass looks like | If it fails |
 |---|---|---|---|

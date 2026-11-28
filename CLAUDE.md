@@ -13,12 +13,21 @@ Phases 1 to 5 are code-complete and committed on `main`, pushed to https://githu
 - Phase 3: a versioned examiner prompt with evidence quotes per criterion, overall computed in code, and deterministic guardrails.
 - Phase 4: progress charts, mistake history, a vocabulary notebook with review mode, and a weekly report — all reading SQL aggregates, none of them making a new Gemini call.
 - Phase 5: an atomic daily cap, a per-minute burst cap, Gemini timeouts and classified failures, idempotent evaluation, structured request logging, security headers, error boundaries, and `DEPLOY.md`.
-- Post-incident hardening (28 Nov): `lib/db-guard.ts` so a database failure is a classified 503 rather than a bare 500, `npm run db:check`, and a `/api/health` that reports schema drift. 113 tests.
+- Post-incident hardening (28 Nov): `lib/db-guard.ts` so a database failure is a classified 503 rather than a bare 500, `npm run db:check`, and a `/api/health` that reports schema drift.
+- Feature A (retry a question and compare) and the UI redesign (Stages 1 and 2), both on `main`.
+- Hardening round 2 (29 Nov, branch `hardening-round-2`, **not yet merged**):
+  - `SMOKE_TEST.md` and `npm run smoke -- <url>`.
+  - A predeploy gate that fails a production build whose database is behind.
+  - The allowlist by GitHub numeric id.
+  - `feedback.overall_core`, the overall without pronunciation, in the data layer only.
+  - A fix for `GET /api/progress`, which had returned 500 for any user with an answer.
+
+  268 tests run offline, plus 22 database tests that pass against `dev`.
 
 Lint, typecheck, build and tests all pass. What has been checked against live services:
 
 - `.env.local` exists with all eight values filled in.
-- **All seven migrations (`0000`–`0006`) are applied to both Neon branches, `dev` and `production`.** `0006` (feature A's `answers.retry_of_answer_id`) reached production on 28 Nov 2026, after feature A had already been deployed without it - `/api/health` reported `schema_behind` naming `0006_perfect_gorgon` until it was applied. Confirmed by querying `drizzle.__drizzle_migrations` on each, and on production by checking that `rate_buckets`, `feedback.prompt_version`, `vocab_notebook.next_review`, `answers.client_token`, `mistakes_user_pair_folded_idx` and the ten-value `mistake_category` enum all exist.
+- **`0000`–`0006` are applied to both Neon branches, `dev` and `production`. `0007_overall_core` (hardening round 2) is applied to `dev` only. Production waits for approval, and must get it BEFORE the branch merges, or the new build gate fails the deploy (by design).** `0006` (feature A's `answers.retry_of_answer_id`) reached production on 28 Nov 2026, after feature A had already been deployed without it - `/api/health` reported `schema_behind` naming `0006_perfect_gorgon` until it was applied. Confirmed by querying `drizzle.__drizzle_migrations` on each, and on production by checking that `rate_buckets`, `feedback.prompt_version`, `vocab_notebook.next_review`, `answers.client_token`, `mistakes_user_pair_folded_idx` and the ten-value `mistake_category` enum all exist.
 - The Gemini `interactions` call has been exercised live for both shapes — a Part 1 question, and an evaluation with inline audio — and returns schema-valid JSON.
 - The app is deployed on Vercel with all seven environment variables set, and `https://ieltsspeakingcoach.vercel.app/api/health` returns 200.
 - The calibration harness has run against the real model: 36 of 36 calls succeeded, band ordering holds, run-to-run spread is 0 or 0.5.
@@ -76,19 +85,24 @@ See `.env.example` for the full list with comments. Phase 1 needs:
 - `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET` — from a GitHub OAuth app. GitHub was chosen as the provider in phase 1.
 - `ALLOWED_GITHUB_IDS` — comma-separated GitHub **numeric** account ids. This is the single-user lock. When it is set it is the only check and email is ignored. Decided in `lib/allowlist.ts`.
 - `ALLOWED_EMAILS` — **deprecated** fallback, consulted only while `ALLOWED_GITHUB_IDS` is empty, with a warning in the log. Deprecated because Auth.js's GitHub provider falls back to the primary address from `/user/emails` without checking `verified`. Both empty means nobody can sign in: it **fails closed**. Lockout recovery and rollout order are in `DEPLOY.md` section 3a.
-- `GEMINI_API_KEY` — not used until phase 2.
+- `GEMINI_API_KEY` — server only.
+- `SKIP_DB_CHECK` — **emergency only**. `1` bypasses the predeploy schema gate with a loud banner. Set it, redeploy, delete it. `DEPLOY.md` section 4 says when it is justified (almost never).
+- `VERCEL_ENV` — set by Vercel, not by us. The gate runs only when it is `production`.
 
 ## Commands
 
 ```
 npm run dev          # local dev server
-npm run build        # production build (Turbopack); runs tsc as part of it
+npm run build        # production build (Turbopack); runs tsc as part of it.
+                     # npm runs `prebuild` first: the schema gate, which skips
+                     # unless VERCEL_ENV=production
 npm run lint         # eslint
 npm run typecheck    # tsc --noEmit
 npm run db:generate  # generate SQL in drizzle/ from schema changes
 npm run db:migrate   # apply pending migrations to the DATABASE_URL target
 npm run db:studio    # drizzle-kit studio, browse the data
 npm run db:check     # are the DATABASE_URL target's migrations in step with drizzle/?
+npm run smoke -- <url>  # anonymous checks against a deployment; no credentials
 npm run calibrate    # run the fixture transcripts against the real model
 npm run test         # node:test suite (unit, structural, and DB when DATABASE_URL is set)
 ```
@@ -99,9 +113,11 @@ The quality gate before calling a phase done is `npm run lint && npm run typeche
 
 `npm run test` uses Node's built-in `node:test` runner — **no test-runner dependency**. It compiles with `tsconfig.tests.json` into a gitignored `.testbuild/`, the same trick the calibration harness uses. The database-backed tests (user isolation, the daily-cap race, idempotency) **skip with a reason** when `DATABASE_URL` is unset, so point it at a disposable branch to run them; they insert and then delete throwaway users, so never aim them at production.
 
-**All seven migrations (`0000`–`0006`) are applied to both `dev` and `production`** as of 28 Nov 2026. `npm run db:check` is how you confirm that rather than trusting this paragraph — it reads the target database and exits non-zero if it is behind.
+**`0000`–`0006` are applied to both `dev` and `production`** as of 28 Nov 2026. **`0007_overall_core` is on `dev` only** (29 Nov), waiting for approval for production. `npm run db:check` is how you confirm that rather than trusting this paragraph — it reads the target database and exits non-zero if it is behind.
 
-`0003`, `0004` and `0005` are additive and safe on populated tables. `0002` is not — see below. It ran while `feedback` and `mistakes` were empty on both branches, which is the only window in which it could have succeeded. Full procedure, including how to apply to production and how to roll a bad migration back, is in `DEPLOY.md`.
+**The predeploy gate** (`scripts/predeploy-check.mts`, npm's `prebuild`) does the same comparison inside every Vercel production build and fails the build when production is behind, so the previous deployment keeps serving. The decision is the pure `decideGate()` in `lib/deploy-gate.ts`. It does not load `.env.local`, never prints the URL or a driver error, and treats an unreachable database as a warning, not a failure. `--simulate=<scenario>` shows any outcome with no connection. The order is therefore always **migrate production, then merge**.
+
+`0003` to `0007` are additive and safe on populated tables. `0007` adds the nullable `feedback.overall_core`; existing rows are filled by `node scripts/backfill-overall-core.mts` (dry run by default, `--apply` to write). That script calls the same `computeOverallCore()` as new answers do and only ever fills nulls, so it is safe to re-run while the app is live. `0002` is not — see below. It ran while `feedback` and `mistakes` were empty on both branches, which is the only window in which it could have succeeded. Full procedure, including how to apply to production and how to roll a bad migration back, is in `DEPLOY.md`.
 
 `0002` recreates the `mistake_category` enum rather than extending it, because phase 3 replaced the values wholesale. That drops and recreates the type, so it only succeeds while `mistakes` is empty; it also adds `prompt_version`, `model` and `pronunciation_confidence` as NOT NULL with no default, which likewise requires an empty `feedback`. Both tables were empty when it was generated. If rows exist by the time it runs, the migration needs a data-mapping step first.
 
@@ -135,7 +151,7 @@ The plan sequences work as: setup → core record/evaluate loop → feedback qua
 - `lib/db/schema.ts` — the six tables. `lib/db/users.ts` — `ensureUser()`, the Auth.js-to-Postgres bridge.
 - `lib/schemas.ts` — zod schemas plus the plainer JSON Schemas sent to Gemini. The two are deliberately different: Gemini ignores constraints like `minLength`, so zod is the real gate. It is also where the evidence rule is enforced: a criterion band with no quote behind it is rejected.
 - `lib/prompts/evaluate.ts` — **the examiner prompt**, with `PROMPT_VERSION`. Band descriptors, the start-low strictness rule, the evidence requirement, grammar error counting, per-part expectations, pronunciation confidence, and the model-answer prompt. Bump the version on any change that could move scores.
-- `lib/scoring.ts` — the arithmetic and the deterministic guardrails, as named constants at the top of the file. The overall band is computed here, never asked of the model.
+- `lib/scoring.ts` — the arithmetic and the deterministic guardrails, as named constants at the top of the file. The overall band is computed here, never asked of the model. `overall` averages all four criteria. `computeOverallCore()` averages fluency, lexical and grammar only, giving the number to track toward a target, since it doesn't rest on the pronunciation indicator. Both are stored. `overall_core` is null on rows not yet backfilled; readers pass that through as null and never coalesce it to zero.
 - `lib/result-view.ts` — `buildResultView()`, the single shape both the live result and the history page render. Adding a field here makes it appear in both.
 - `lib/gemini/` — `index.ts` is the single entry point (every call, the retry, the key, the temperature); `prompts.ts` now holds only the question and cue-card prompts.
 - `lib/audio.ts` — recording limits and the browser-MIME to Gemini-MIME mapping, shared by the recorder and `/api/evaluate`.
@@ -153,6 +169,10 @@ The plan sequences work as: setup → core record/evaluate loop → feedback qua
 - `components/Nav.tsx`, `SaveToNotebook.tsx`, `VocabList.tsx`, `VocabReview.tsx` — the phase 4 client components.
 - `next.config.ts` — security headers and the CSP. `script-src` still needs `'unsafe-inline'` for Next's bootstrap scripts; removing it needs per-request nonces through middleware, and that is recorded as an accepted limitation rather than ignored.
 - `scripts/db-check.mts` — `npm run db:check`. Plain Node, no build step.
+- `scripts/predeploy-check.mts` + `lib/deploy-gate.ts` — the build gate (see Commands).
+- `scripts/smoke.mts` + `lib/smoke.ts` — `npm run smoke -- <url>`. Anonymous checks only; the pass/fail logic is pure and tested with fake responses. `SMOKE_TEST.md` is the manual phone checklist that goes with it.
+- `scripts/backfill-overall-core.mts` — the one-off `overall_core` backfill.
+- **Scripts in `scripts/*.mts` that import from `lib/`** run on Node's type stripping, so `lib` files they import may only use `import type` for other `lib` files (an extensionless value import fails in Node ESM). `lib/deploy-gate.ts`, `lib/smoke.ts` and `lib/scoring.ts` follow this.
 - `tests/` — `unit/` pins the scoring arithmetic, guardrails, zod rejections, the database-failure path and the drift comparison; `structure/` reads the source and asserts codebase-wide properties (every route authenticated, every query scoped by user, no secret in a client component); `db/` covers isolation, the cap race and idempotency against a real database.
 - `DEPLOY.md` — environment variables, branch setup, migration procedure, smoke test, rollback, and the backup/recovery notes.
 - `CALIBRATION_REVIEW.md` — the two disputed fixtures laid out with transcripts, runs and evidence quotes, for a human to settle. Neither has been relabelled.
@@ -215,14 +235,14 @@ System by default; a System / Light / Dark switch (`components/ThemeToggle.tsx`)
 
 ## Current phase
 
-Phases 1 to 5 are built, and production finally runs the schema the code expects. The remaining work is verification, not construction.
+Phases 1 to 5, feature A and UI redesign Stages 1 and 2 are on `main` and deployed. Hardening round 2 is finished on its branch and waiting for the production steps in `DEPLOY.md`. The remaining work is mostly verification, not construction.
 
-**What is actually true right now:**
+**What is actually true right now (29 Nov 2026):**
 
-- All seven migrations are applied to `dev` and `production`. `npm run db:check` confirms it.
-- `https://ieltsspeakingcoach.vercel.app/api/health` returns 200.
-- Lint, typecheck, build and 113 tests pass.
-- Production holds **one `users` row and nothing else**. No session, answer, feedback or mistake has ever been written there.
+- `0000`–`0006` are on `dev` and `production`; `0007` is on `dev` only. `npm run db:check` confirms either.
+- `https://ieltsspeakingcoach.vercel.app/api/health` returned 200 with 7/7 on 29 Nov.
+- Lint, typecheck, build and 268 offline tests pass on `hardening-round-2`. The 22 database tests pass against `dev`.
+- Whether production holds any practice data yet is unknown: nothing in round 2 read production.
 
 **What still has not been done, and matters most:** record one real answer through the deployed app on a phone. Sign in with GitHub, answer a Part 1 question, and confirm the result saves and appears in history and progress. Everything else is inference until that happens.
 
@@ -242,7 +262,10 @@ Known limitations, recorded rather than hidden:
 - Vercel's `DATABASE_URL` is set for **both** Production and Preview, and both point at the `production` branch. A preview deploy can therefore write to real data. `DEPLOY.md` section 2 says they should be split.
 - The `dev` branch has a TTL and expires **2026-12-26**. An expired Neon branch is deleted with its data.
 - Two calibration fixtures still score above their labels; see `CALIBRATION_REVIEW.md`.
-- Nothing has been exercised on a real phone yet.
+- Nothing has been exercised on a real phone yet. `SMOKE_TEST.md` is the checklist for doing it.
+- The request id of a failed API call is in the JSON body and `x-request-id`, but **not shown on screen**. On a phone you find the log line by time and route. Showing a short reference in the error message would be a small component change, left for the UI branch.
+- `app/login/page.tsx` still has a comment saying `ALLOWED_EMAILS` decides who gets in. It is a comment only; it was left alone because round 2 did not touch page files.
+- Promoting a preview deployment to production does not rebuild, so it bypasses the schema gate.
 
 **Model choice.** `GEMINI_MODEL` is `gemini-3.5-flash-lite`, chosen in phase 2 because `gemini-4-hydrogen` allows only 5 requests per minute on the free tier. `npm run calibrate` is the tool for revisiting it.
 
