@@ -193,6 +193,17 @@ export const feedback = pgTable(
       "pronunciation_confidence",
     ).notNull(),
     overall: numeric("overall", { precision: 2, scale: 1 }).notNull(),
+    /**
+     * Fluency, Lexical and Grammar only - `overall` without the pronunciation
+     * indicator. Computed by computeOverallCore() in lib/scoring.ts, both for
+     * new rows and by scripts/backfill-overall-core.mts for old ones.
+     *
+     * Nullable on purpose: it arrived in 0007, after rows already existed, and
+     * a row is null until the backfill has reached it. Readers must treat
+     * null as "not computed yet", never as zero. `overall` is unchanged and
+     * still means what it always meant.
+     */
+    overallCore: numeric("overall_core", { precision: 2, scale: 1 }),
     strengths: jsonb("strengths").$type<string[]>().notNull().default([]),
     nextSteps: jsonb("next_steps").$type<string[]>().notNull().default([]),
     /** Per-criterion quotes from the transcript that justified each band. */

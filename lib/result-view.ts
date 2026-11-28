@@ -34,7 +34,14 @@ export type MistakeView = {
 
 export type ResultView = {
   criteria: CriterionView[];
+  /** All four criteria, pronunciation included when present. Unchanged. */
   overall: string;
+  /**
+   * Fluency, Lexical and Grammar only. Null when the answer was reopened from
+   * a feedback row the 0007 backfill has not reached yet - "not computed",
+   * never zero. Not displayed yet; ui-redesign will choose how to show it.
+   */
+  overallCore: string | null;
   pronunciationConfidence: PronunciationConfidence;
   strengths: string[];
   nextSteps: string[];
@@ -88,13 +95,21 @@ function pronunciationDetails(
 }
 
 /**
+ * What buildResultView needs from the scores. A fresh `Scored` always has an
+ * overallCore; one rebuilt from storage may not, until the backfill runs.
+ */
+export type ScoresForView = Omit<Scored, "overallCore"> & {
+  overallCore: number | null;
+};
+
+/**
  * Builds the view from a model evaluation plus the bands computed in
  * `lib/scoring.ts`. The bands come from `scored`, not from `evaluation`,
  * because guardrails may have lowered one.
  */
 export function buildResultView(input: {
   evaluation: Evaluation;
-  scored: Scored;
+  scored: ScoresForView;
   provenance: { promptVersion: string; model: string };
 }): ResultView {
   const { evaluation, scored } = input;
@@ -131,6 +146,7 @@ export function buildResultView(input: {
       },
     ],
     overall: scored.overall.toFixed(1),
+    overallCore: scored.overallCore === null ? null : scored.overallCore.toFixed(1),
     pronunciationConfidence: evaluation.pronunciation.confidence,
     strengths: evaluation.strengths,
     nextSteps: evaluation.next_steps,

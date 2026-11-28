@@ -16,6 +16,12 @@
  *
  * `numeric` columns come back from pg as strings to avoid precision loss, so
  * everything numeric goes through `num()` on the way out.
+ *
+ * `overallCore` (feedback.overall_core, migration 0007) is reported next to
+ * `overall` everywhere a score is. `overall` keeps its meaning: all four
+ * criteria. overall_core is NULL on rows the backfill has not reached, and
+ * avg() skips nulls - so a core average is over the backfilled rows only,
+ * and is null when none are. Never coalesce it to zero.
  */
 import { sql } from "drizzle-orm";
 import { getDb } from "./index";
@@ -62,12 +68,16 @@ export type ScorePoint = {
   createdAt: string;
   part: number;
   overall: number | null;
+  /** Fluency, Lexical and Grammar only. Null until backfilled. */
+  overallCore: number | null;
   fluency: number | null;
   lexical: number | null;
   grammar: number | null;
   pronunciation: number | null;
   /** Five-answer trailing means, computed in SQL. */
   overallMa: number | null;
+  /** Trailing mean of overall_core over the same five-row window. */
+  overallCoreMa: number | null;
   fluencyMa: number | null;
   lexicalMa: number | null;
   grammarMa: number | null;
@@ -95,12 +105,14 @@ export async function scoreSeries(
       a.created_at            as created_at,
       s.part                  as part,
       f.overall               as overall,
+      f.overall_core          as overall_core,
       f.fluency               as fluency,
       f.lexical               as lexical,
       f.grammar               as grammar,
       f.pronunciation_est     as pronunciation,
       f.prompt_version        as prompt_version,
       avg(f.overall)           over w as overall_ma,
+      avg(f.overall_core)      over w as overall_core_ma,
       avg(f.fluency)           over w as fluency_ma,
       avg(f.lexical)           over w as lexical_ma,
       avg(f.grammar)           over w as grammar_ma,
@@ -122,11 +134,13 @@ export async function scoreSeries(
       createdAt: new Date(r.created_at as string).toISOString(),
       part: int(r.part),
       overall: num(r.overall),
+      overallCore: num(r.overall_core),
       fluency: num(r.fluency),
       lexical: num(r.lexical),
       grammar: num(r.grammar),
       pronunciation: num(r.pronunciation),
       overallMa: num(r.overall_ma),
+      overallCoreMa: num(r.overall_core_ma),
       fluencyMa: num(r.fluency_ma),
       lexicalMa: num(r.lexical_ma),
       grammarMa: num(r.grammar_ma),
@@ -143,6 +157,8 @@ export type PeriodAverage = {
   period: string;
   answers: number;
   overall: number | null;
+  /** Over the backfilled rows in the period; null when there are none. */
+  overallCore: number | null;
   fluency: number | null;
   lexical: number | null;
   grammar: number | null;
@@ -168,6 +184,7 @@ async function periodAverages(
       ${bucket}                     as period,
       count(*)                      as answers,
       avg(f.overall)                as overall,
+      avg(f.overall_core)           as overall_core,
       avg(f.fluency)                as fluency,
       avg(f.lexical)                as lexical,
       avg(f.grammar)                as grammar,
@@ -178,9 +195,14 @@ async function periodAverages(
     where f.user_id = ${userId}
       ${partFilter(part)}
       ${EXCLUDE_RETRIES}
-    group by ${bucket}
-    order by ${bucket}
+    group by 1
+    order by 1
   `);
+  // By ordinal, not by repeating ${bucket}: each interpolation binds
+  // APP_TIME_ZONE as a NEW parameter ($1, $5, $6), and Postgres cannot prove
+  // `... at time zone $1` equals `... at time zone $5`, so it rejects the
+  // query with 42803 ("must appear in the GROUP BY clause"). That is what
+  // GET /api/progress hit for any user with data until 0007's tests ran it.
 
   return result.rows.map((row) => {
     const r = row as Record<string, unknown>;
@@ -188,6 +210,7 @@ async function periodAverages(
       period: String(r.period),
       answers: int(r.answers),
       overall: num(r.overall),
+      overallCore: num(r.overall_core),
       fluency: num(r.fluency),
       lexical: num(r.lexical),
       grammar: num(r.grammar),
@@ -479,6 +502,8 @@ export async function fixTheseFirst(
 export type BucketAverage = {
   answers: number;
   overall: number | null;
+  /** Over the backfilled rows in the bucket; null when there are none. */
+  overallCore: number | null;
   fluency: number | null;
   lexical: number | null;
   grammar: number | null;
@@ -509,7 +534,7 @@ export async function baseline(
   const result = await db.execute(sql`
     with ordered as (
       select
-        f.overall, f.fluency, f.lexical, f.grammar, f.pronunciation_est,
+        f.overall, f.overall_core, f.fluency, f.lexical, f.grammar, f.pronunciation_est,
         row_number() over (order by a.created_at)      as rn_asc,
         row_number() over (order by a.created_at desc) as rn_desc,
         count(*)    over ()                            as total
@@ -522,14 +547,16 @@ export async function baseline(
     )
     select
       'first' as bucket, count(*) as answers, max(total) as total,
-      avg(overall) as overall, avg(fluency) as fluency,
+      avg(overall) as overall, avg(overall_core) as overall_core,
+      avg(fluency) as fluency,
       avg(lexical) as lexical, avg(grammar) as grammar,
       avg(pronunciation_est) as pronunciation
     from ordered where rn_asc <= ${size}
     union all
     select
       'recent' as bucket, count(*) as answers, max(total) as total,
-      avg(overall) as overall, avg(fluency) as fluency,
+      avg(overall) as overall, avg(overall_core) as overall_core,
+      avg(fluency) as fluency,
       avg(lexical) as lexical, avg(grammar) as grammar,
       avg(pronunciation_est) as pronunciation
     from ordered where rn_desc <= ${size}
@@ -538,6 +565,7 @@ export async function baseline(
   const empty: BucketAverage = {
     answers: 0,
     overall: null,
+    overallCore: null,
     fluency: null,
     lexical: null,
     grammar: null,
@@ -553,6 +581,7 @@ export async function baseline(
     const bucket: BucketAverage = {
       answers: int(r.answers),
       overall: num(r.overall),
+      overallCore: num(r.overall_core),
       fluency: num(r.fluency),
       lexical: num(r.lexical),
       grammar: num(r.grammar),
@@ -638,12 +667,14 @@ export async function weekComparison(
     select
       count(*) filter (where ${inWindow(7, 0)})  as this_answers,
       avg(f.overall)            filter (where ${inWindow(7, 0)}) as this_overall,
+      avg(f.overall_core)       filter (where ${inWindow(7, 0)}) as this_overall_core,
       avg(f.fluency)            filter (where ${inWindow(7, 0)}) as this_fluency,
       avg(f.lexical)            filter (where ${inWindow(7, 0)}) as this_lexical,
       avg(f.grammar)            filter (where ${inWindow(7, 0)}) as this_grammar,
       avg(f.pronunciation_est)  filter (where ${inWindow(7, 0)}) as this_pronunciation,
       count(*) filter (where ${inWindow(14, 7)}) as last_answers,
       avg(f.overall)            filter (where ${inWindow(14, 7)}) as last_overall,
+      avg(f.overall_core)       filter (where ${inWindow(14, 7)}) as last_overall_core,
       avg(f.fluency)            filter (where ${inWindow(14, 7)}) as last_fluency,
       avg(f.lexical)            filter (where ${inWindow(14, 7)}) as last_lexical,
       avg(f.grammar)            filter (where ${inWindow(14, 7)}) as last_grammar,
@@ -662,6 +693,7 @@ export async function weekComparison(
       label: "Last 7 days",
       answers: int(r.this_answers),
       overall: num(r.this_overall),
+      overallCore: num(r.this_overall_core),
       fluency: num(r.this_fluency),
       lexical: num(r.this_lexical),
       grammar: num(r.this_grammar),
@@ -671,6 +703,7 @@ export async function weekComparison(
       label: "The 7 days before",
       answers: int(r.last_answers),
       overall: num(r.last_overall),
+      overallCore: num(r.last_overall_core),
       fluency: num(r.last_fluency),
       lexical: num(r.last_lexical),
       grammar: num(r.last_grammar),

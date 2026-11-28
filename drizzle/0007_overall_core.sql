@@ -1,0 +1,1 @@
+ALTER TABLE "feedback" ADD COLUMN "overall_core" numeric(2, 1);

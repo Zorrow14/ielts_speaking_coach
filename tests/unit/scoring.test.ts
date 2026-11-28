@@ -11,6 +11,7 @@ import {
   MIN_TRANSCRIPT_WORDS,
   PART2_MIN_DURATION_SEC,
   PART2_SHORT_FLUENCY_CAP,
+  computeOverallCore,
   countWords,
   roundToHalfBand,
   score,
@@ -135,6 +136,63 @@ describe("score", () => {
     assert.ok(result);
     assert.equal(result.overall, 6.5);
     assert.equal(result.guardrails.length, 0);
+  });
+
+  it("computes overallCore from fluency, lexical and grammar only", () => {
+    const result = score({
+      evaluation: evaluation({ fluency: 6, lexical: 6, grammar: 6, pronunciation: 7 }),
+      part: 1,
+      durationSec: 40,
+    });
+    assert.ok(result);
+    assert.equal(result.overall, 6.5, "overall is unchanged: pronunciation pulls it up");
+    assert.equal(result.overallCore, 6, "core ignores the pronunciation indicator");
+  });
+
+  it("overallCore moves the other way when pronunciation is the weak one", () => {
+    const result = score({
+      evaluation: evaluation({ fluency: 7, lexical: 7, grammar: 6.5, pronunciation: 5 }),
+      part: 1,
+      durationSec: 40,
+    });
+    assert.ok(result);
+    // (7+7+6.5+5)/4 = 6.375 -> 6.5; (7+7+6.5)/3 = 6.83 -> 7.0
+    assert.equal(result.overall, 6.5);
+    assert.equal(result.overallCore, 7);
+  });
+
+  it("overallCore equals overall when pronunciation is null", () => {
+    const result = score({
+      evaluation: evaluation({ fluency: 6, lexical: 6.5, grammar: 7, pronunciation: null }),
+      part: 1,
+      durationSec: 40,
+    });
+    assert.ok(result);
+    assert.equal(result.overallCore, result.overall);
+  });
+
+  it("overallCore uses the capped Part 2 fluency, not the model's", () => {
+    const result = score({
+      evaluation: evaluation({ fluency: 7.5, lexical: 7, grammar: 7, pronunciation: 7 }),
+      part: 2,
+      durationSec: PART2_MIN_DURATION_SEC - 1,
+    });
+    assert.ok(result);
+    // (5.5 + 7 + 7) / 3 = 6.5
+    assert.equal(result.overallCore, 6.5);
+    assert.equal(result.overallCore, computeOverallCore(result.bands));
+  });
+
+  it("computeOverallCore applies the same half-band rounding as overall", () => {
+    // 6.25 rounds up to 6.5 and 6.75 to 7.0: the IELTS rule, not banker's.
+    assert.equal(computeOverallCore({ fluency: 6, lexical: 6, grammar: 6.5 }), 6); // 6.1667
+    assert.equal(computeOverallCore({ fluency: 6, lexical: 6.5, grammar: 6.5 }), 6.5); // 6.333
+    assert.equal(computeOverallCore({ fluency: 6.5, lexical: 7, grammar: 7 }), 7); // 6.833
+    assert.equal(computeOverallCore({ fluency: 5, lexical: 5, grammar: 5 }), 5);
+    assert.equal(
+      computeOverallCore({ fluency: 6, lexical: 6.5, grammar: 7 }),
+      roundToHalfBand([6, 6.5, 7]),
+    );
   });
 
   it("drops pronunciation from the average when it is null", () => {
