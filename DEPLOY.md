@@ -73,7 +73,91 @@ For local work, a second OAuth app with `http://localhost:3000/api/auth/callback
 
 Migrations are plain SQL in `drizzle/`, applied in order by `drizzle-kit`.
 
+### The order is always: migrate production, then merge
+
+1. **Migrate production first.** Every migration in this repo from `0003` on
+   is additive, so the code that is live right now keeps working against the
+   new schema. It ignores columns and tables it does not know about.
+2. **Then merge or push to `main`.** Vercel builds, and the new code arrives
+   at a database that already has what it needs.
+
+The opposite order is what broke the app on 27 Nov and again on 28 Nov: new
+code went live against an old schema, and the first signal was a 500.
+
+### The build gate
+
+`npm run build` runs `scripts/predeploy-check.mts` first (it is npm's
+`prebuild`), and Vercel's build command for this project is `npm run build`.
+For a **production** build it compares `drizzle/meta/_journal.json` with the
+migrations recorded in the production database, and **fails the build if
+production is behind**.
+
+**A failed build deploys nothing.** The previous production deployment keeps
+serving exactly as before, so a blocked deploy costs you a delay, not an outage.
+
+| What the build log says | Meaning | Build |
+|---|---|---|
+| `predeploy: skipped: VERCEL_ENV is "preview"` (or unset) | Local or preview build. The gate only guards production. | continues |
+| `predeploy: passed: production schema in sync (N/N ...)` | Safe to deploy. | continues |
+| `predeploy: passed: the database is ahead of this build` | Normal while rolling back to an older commit. | continues |
+| `predeploy: FAILED: ... BEHIND this build`, then a list of migrations | Production is missing exactly those migrations. | **fails** |
+| `predeploy: FAILED: ... no migrations table` | DATABASE_URL points at a database that was never migrated, probably the wrong branch. | **fails** |
+| `predeploy: FAILED: ... DATABASE_URL is not set` | The variable is not available to the Production build. | **fails** |
+| `predeploy: WARNING: ... could not be reached` / `did not answer within 10 seconds` | Neon is down or slow. The schema was not checked. | continues |
+| `!!! SKIP_DB_CHECK=1: THE SCHEMA GATE IS BYPASSED` | Someone set the emergency flag. | continues |
+
+**To read a failure:** Vercel → Deployments → the failed (red) deployment →
+**Build Logs**, and search for `predeploy:`. The lines name the missing
+migrations and nothing secret: no connection string, host or driver error.
+
+**To fix a "behind" failure:** apply the listed migrations to production (the
+steps below), run `npm run db:check` against production until it says
+"in sync", then Vercel → Deployments → the failed build → **Redeploy**. Do not
+reach for the emergency flag; the gate is telling you the truth.
+
+**Why an unreachable database does not fail the build:** it proves nothing
+about drift, and a Neon outage must not block an unrelated emergency fix. The
+deployment would be broken by the outage either way. After such a deploy, run
+`npm run smoke -- <url>` and read the health row.
+
+**The emergency flag, `SKIP_DB_CHECK=1`.** Set it in Vercel → Settings →
+Environment Variables (Production only), redeploy, then **delete it
+immediately**. It is justified only when all of these are true:
+
+- production is down or dangerously wrong right now,
+- the fix is a code change that does not need the missing migrations,
+- and the gate is blocking it, for example because a migration was rolled back
+  on purpose and the journal has not caught up yet.
+
+It is never justified to "get a deploy through" a behind failure. That is
+exactly the outage the gate exists to prevent.
+
+**Promoting a preview deployment to production does not rebuild**, so it does
+not run the gate either: the preview build skipped it. Promote only when you
+have run `npm run db:check` against production yourself. Instant Rollback to an
+older production deployment is fine; older code against a newer schema is the
+"ahead" case.
+
+**Confirm once in the Vercel dashboard** that `DATABASE_URL` is available to
+the **Production** environment, and so to the Production build step:
+Settings → Environment Variables → `DATABASE_URL` → its environments include
+Production. Environment variables marked Sensitive are still readable during
+the build. If it is missing, the gate fails every production build with
+"DATABASE_URL is not set", which is the intended fail-closed behaviour.
+
+Simulate any outcome locally without touching a database:
+
+```powershell
+node scripts/predeploy-check.mts --simulate=behind     # or in-sync, ahead,
+                                                       # no-table, unreachable,
+                                                       # timeout, no-url, skip
+```
+
+### Checking by hand
+
 > **Run `npm run db:check` against production before every deploy.**
+> The build gate makes this a backstop rather than the only line of defence,
+> but it is still the way to know *before* you merge.
 >
 > This is not optional advice. On 27 Nov 2026 the app was deployed with
 > production five migrations behind the code, and `/api/question`, `/progress`
