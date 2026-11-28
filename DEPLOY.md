@@ -18,7 +18,8 @@ into a chat, a commit, an issue, or a log.
 | `AUTH_SECRET` | Auth.js session signing key | Generate with `npx auth secret`. Changing it signs everyone out. |
 | `AUTH_GITHUB_ID` | GitHub OAuth app client id | One OAuth app per domain; see section 3. |
 | `AUTH_GITHUB_SECRET` | GitHub OAuth app client secret | **Must be set on Preview too**, or preview logins fail. |
-| `ALLOWED_EMAILS` | Comma-separated sign-in allowlist | **Fails closed**: empty or unset means nobody can sign in. This is the single-user lock. |
+| `ALLOWED_GITHUB_IDS` | Comma-separated GitHub **numeric** account ids | The single-user lock. When set, it is the only check: email is ignored. See section 3a. |
+| `ALLOWED_EMAILS` | **Deprecated** comma-separated email allowlist | Used only while `ALLOWED_GITHUB_IDS` is empty, and logs a deprecation warning when it decides. **Fails closed**: with both empty, nobody can sign in. |
 | `GEMINI_API_KEY` | Google AI Studio key | Server only. Never referenced in client code, and a runtime guard throws if the module is ever bundled for the browser. |
 | `GEMINI_MODEL` | Model id | Currently `gemini-3.5-flash-lite`. See CLAUDE.md for why, and `npm run calibrate` before changing it. |
 | `DAILY_REQUEST_CAP` | Optional, default 40 | Combined daily cap across `/api/question`, `/api/evaluate` and `/api/model-answer`, per UTC day. |
@@ -66,6 +67,65 @@ A mismatch shows up as a sign-in that bounces straight back to `/login` with
 no error — the most common deployment failure in this app.
 
 For local work, a second OAuth app with `http://localhost:3000/api/auth/callback/github`.
+
+---
+
+## 3a. The sign-in allowlist
+
+**Who gets in is decided by GitHub's numeric account id**, set in
+`ALLOWED_GITHUB_IDS`. The id never changes and the account holder cannot edit
+it. The old check, `ALLOWED_EMAILS`, trusted the email Auth.js reports. When
+an account has no public email, Auth.js takes the primary (or failing that,
+the first) address from GitHub's `/user/emails` **without checking that it
+is verified**. The logic is `lib/allowlist.ts`:
+
+1. `ALLOWED_GITHUB_IDS` set → allowed only if your id is listed. Email is ignored.
+2. Otherwise `ALLOWED_EMAILS` set → the old email check, plus a one-line
+   deprecation warning in the logs.
+3. Otherwise → nobody. It fails closed.
+
+Find an id at `https://api.github.com/users/<login>` (the `"id"` field). A
+login pasted in by mistake (`Zorrow14` rather than the number) is not matched,
+and it does **not** fall back to email: a typo in the stronger setting must not
+quietly downgrade the lock. The logs say `contains no valid numeric id`.
+
+### Rollout, in this order
+
+1. **Vercel → Settings → Environment Variables**: add `ALLOWED_GITHUB_IDS`
+   for **Production** (and Preview, if you sign in to previews). **Keep
+   `ALLOWED_EMAILS` exactly as it is.** It is the way back if step 2 goes wrong.
+2. **Test locally with your real account first.** Put the same id in
+   `.env.local`, run `npm run dev`, sign in at `http://localhost:3000` (a
+   private window, so an old session cookie cannot mask a refusal). Then try a
+   wrong id: change one digit, restart, and confirm you are refused. Put it back.
+3. **Deploy** (merge to `main`). Sign in on the production URL in a private
+   window.
+4. Once that works, you may delete `ALLOWED_EMAILS` from Vercel. Until you do,
+   it is ignored while `ALLOWED_GITHUB_IDS` is set, so keeping it costs nothing.
+
+### Locked out
+
+Sign-in refused on the production URL? Vercel → Logs, path
+`/api/auth/callback/github`. The line says which rule refused you (`not in
+ALLOWED_GITHUB_IDS`, `contains no valid numeric id`, `neither ... is set`). It
+never contains the id or the email. Then:
+
+- **Fix the value**: Settings → Environment Variables → edit
+  `ALLOWED_GITHUB_IDS` → then **redeploy** (Deployments → latest → Redeploy).
+  Environment changes only take effect in a new deployment.
+- **Or unset it**: delete `ALLOWED_GITHUB_IDS` and redeploy. With it unset,
+  the `ALLOWED_EMAILS` fallback applies again, which is why step 1 says to
+  keep it until the switch is proven.
+
+### What changing the allowlist does NOT do
+
+- **It does not sign anyone out.** Sessions are signed JWT cookies, and the
+  allowlist is only consulted at sign-in. Removing an id from the list keeps
+  that browser signed in until its session expires (Auth.js default: 30 days)
+  or it signs out.
+- **To sign everyone out now, rotate `AUTH_SECRET`**: generate a new one with
+  `npx auth secret`, replace it in Vercel, redeploy. Every existing session
+  cookie stops verifying, including yours, so you sign in again afterwards.
 
 ---
 
@@ -231,8 +291,8 @@ In order. Stop at the first failure; each one has a distinct cause.
 | 2 | Security headers on the same response | `content-security-policy`, `x-frame-options`, `strict-transport-security` present; no `x-powered-by` | `next.config.ts` did not deploy; check the build log. |
 | 3 | Open `/` signed out | Redirected to `/login` | Route protection is broken; check `proxy.ts`. |
 | 4 | `curl -i https://<domain>/api/progress` with no session | `401` and a JSON body, **not** an HTML login page | `authorized()` in `auth.config.ts`. |
-| 5 | Sign in with your GitHub account | Lands on `/` showing your email | A bounce back to `/login` is the OAuth callback URL (section 3); "access denied" is `ALLOWED_EMAILS`. |
-| 6 | Sign in with a different GitHub account | Refused | `ALLOWED_EMAILS` contains more than your address. |
+| 5 | Sign in with your GitHub account | Lands on the home page | A bounce back to `/login` is the OAuth callback URL (section 3); "access denied" is the allowlist (section 3a). |
+| 6 | Sign in with a different GitHub account | Refused | `ALLOWED_GITHUB_IDS` lists more than your id. |
 | 7 | Record one Part 1 answer | A result with evidence quotes under each criterion | See Vercel → Logs and search the `requestId` from the error body. |
 | 8 | `/progress`, `/mistakes`, `/vocab`, `/weekly` | All load, empty states where there is no data | A 500 here is usually an unapplied migration. |
 | 9 | Save a phrase from the result, reload `/vocab` | The phrase is there | Nothing is in `localStorage`; if it vanishes, the POST failed. |
