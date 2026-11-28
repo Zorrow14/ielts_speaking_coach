@@ -79,8 +79,10 @@ npm run db:migrate           # applies migrations to whatever DATABASE_URL point
 npm run dev
 ```
 
-`ALLOWED_EMAILS` is the lock, and it **fails closed** — leave it empty and nobody
-can sign in, including you. Put your own GitHub account's email in it.
+`ALLOWED_GITHUB_IDS` is the lock, and it **fails closed**: leave it (and the
+deprecated `ALLOWED_EMAILS`) empty and nobody can sign in, including you. Put
+your GitHub account's numeric id in it; `https://api.github.com/users/<login>`
+shows it as `"id"`.
 
 Point `DATABASE_URL` at a Neon **branch**, not your production branch, for local
 work. `npm run db:migrate` writes to whatever it finds there.
@@ -93,10 +95,12 @@ over HTTPS, but not over plain HTTP on a LAN address.
 | | |
 |---|---|
 | `npm run dev` | development server |
-| `npm run build` | production build |
+| `npm run build` | production build; runs the schema gate first, which skips outside Vercel production |
 | `npm run lint` / `npm run typecheck` | eslint / `tsc --noEmit` |
 | `npm run test` | the test suite; database tests skip unless `DATABASE_URL` is set |
 | `npm run db:generate` / `db:migrate` / `db:studio` | Drizzle |
+| `npm run db:check` | is the `DATABASE_URL` target's schema in step with `drizzle/`? |
+| `npm run smoke -- <url>` | anonymous checks against a deployment (see [`SMOKE_TEST.md`](SMOKE_TEST.md)) |
 | `npm run calibrate` | score the fixture transcripts against the real model |
 
 `npm run calibrate` is the tool for checking whether a prompt or model change

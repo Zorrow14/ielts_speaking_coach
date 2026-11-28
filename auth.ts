@@ -1,33 +1,28 @@
 import NextAuth from "next-auth";
 import { authConfig } from "./auth.config";
 import { ensureUser } from "@/lib/db/users";
-
-/**
- * Single-user lock: only the GitHub accounts whose verified email appears in
- * ALLOWED_EMAILS may sign in. Fails closed - an unset or empty list lets
- * nobody in, which is the safe default for an app with no sign-up flow.
- */
-function allowedEmails(): string[] {
-  return (process.env.ALLOWED_EMAILS ?? "")
-    .split(",")
-    .map((entry) => entry.trim().toLowerCase())
-    .filter(Boolean);
-}
+import { decideSignIn } from "@/lib/allowlist";
 
 export const { handlers, auth, signIn, signOut } = NextAuth({
   ...authConfig,
   callbacks: {
     ...authConfig.callbacks,
+    /**
+     * Single-user lock. ALLOWED_GITHUB_IDS (GitHub's numeric account id) is
+     * the real check; ALLOWED_EMAILS is a deprecated fallback, because the
+     * email Auth.js reports for GitHub is NOT necessarily verified - see
+     * lib/allowlist.ts. Fails closed: with neither set, nobody signs in.
+     *
+     * Logs the mode and the outcome only, never the profile or an email.
+     */
     signIn({ profile }) {
-      const email = profile?.email?.toLowerCase();
-      const allowed = allowedEmails();
-      if (allowed.length === 0) {
-        console.warn(
-          "Sign-in refused: ALLOWED_EMAILS is empty, so no account is permitted.",
-        );
-        return false;
-      }
-      return Boolean(email && allowed.includes(email));
+      const decision = decideSignIn(profile, {
+        allowedGithubIds: process.env.ALLOWED_GITHUB_IDS,
+        allowedEmails: process.env.ALLOWED_EMAILS,
+      });
+      if (decision.deprecationWarning) console.warn(decision.deprecationWarning);
+      if (!decision.allowed) console.warn(decision.logLine);
+      return decision.allowed;
     },
     /**
      * Sessions are JWTs (no Auth.js database adapter). On first sign-in we

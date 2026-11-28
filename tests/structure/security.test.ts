@@ -134,6 +134,7 @@ describe("secrets stay on the server", () => {
         "AUTH_SECRET",
         "AUTH_GITHUB_SECRET",
         "ALLOWED_EMAILS",
+        "ALLOWED_GITHUB_IDS",
       ]) {
         assert.ok(
           !source.includes(forbidden),
@@ -279,10 +280,22 @@ describe("security configuration", () => {
     });
   });
 
-  it("locks the sign-in allowlist closed by default", () => {
+  it("routes the sign-in decision through lib/allowlist", () => {
+    // The fail-closed rules themselves are behaviour, pinned in
+    // tests/unit/allowlist.test.ts. Here: auth.ts must use that function and
+    // return its verdict, not grow a second check of its own.
     const authSource = readFileSync(join(ROOT, "auth.ts"), "utf8");
-    // An empty ALLOWED_EMAILS must refuse everybody, not admit everybody.
-    assert.match(authSource, /allowed\.length === 0/);
-    assert.match(authSource, /return false/);
+    assert.match(authSource, /from "@\/lib\/allowlist"/);
+    assert.match(authSource, /decideSignIn\(profile,/);
+    assert.match(authSource, /return decision\.allowed;/);
+  });
+
+  it("never logs the profile or an email during sign-in", () => {
+    const authSource = readFileSync(join(ROOT, "auth.ts"), "utf8");
+    for (const line of authSource.split("\n")) {
+      if (/console\.(log|warn|error|info)/.test(line)) {
+        assert.doesNotMatch(line, /profile|email|user\b/i, line.trim());
+      }
+    }
   });
 });

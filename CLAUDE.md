@@ -74,7 +74,8 @@ See `.env.example` for the full list with comments. Phase 1 needs:
 - `DATABASE_URL` — Neon pooled connection string. Use a Neon **branch**, not the production branch, for local work and migrations.
 - `AUTH_SECRET` — generate with `npx auth secret`.
 - `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET` — from a GitHub OAuth app. GitHub was chosen as the provider in phase 1.
-- `ALLOWED_EMAILS` — comma-separated allow list. This is the single-user lock and it **fails closed**: empty or unset means nobody can sign in.
+- `ALLOWED_GITHUB_IDS` — comma-separated GitHub **numeric** account ids. This is the single-user lock. When it is set it is the only check and email is ignored. Decided in `lib/allowlist.ts`.
+- `ALLOWED_EMAILS` — **deprecated** fallback, consulted only while `ALLOWED_GITHUB_IDS` is empty, with a warning in the log. Deprecated because Auth.js's GitHub provider falls back to the primary address from `/user/emails` without checking `verified`. Both empty means nobody can sign in: it **fails closed**. Lockout recovery and rollout order are in `DEPLOY.md` section 3a.
 - `GEMINI_API_KEY` — not used until phase 2.
 
 ## Commands
@@ -127,7 +128,8 @@ The plan sequences work as: setup → core record/evaluate loop → feedback qua
 ## Where the code lives
 
 - `auth.config.ts` — edge-safe Auth.js config (providers, `/login` page, the `authorized` gate). No database imports; `proxy.ts` uses this.
-- `auth.ts` — full Auth.js config: the `ALLOWED_EMAILS` check, and the `jwt`/`session` callbacks that mirror the account into `users` and carry its id.
+- `auth.ts` — full Auth.js config: the `signIn` callback, which returns `decideSignIn()` from `lib/allowlist.ts`, and the `jwt`/`session` callbacks that mirror the account into `users` and carry its id. It never logs the profile or an email.
+- `lib/allowlist.ts` — the sign-in decision, pure: GitHub id first, then the deprecated email list, else deny.
 - `proxy.ts` — route protection (Next 16's rename of `middleware.ts`). Everything is private except `/login` and `/api/auth/*`.
 - `lib/db/index.ts` — `getDb()`, a lazily created Drizzle client over Neon HTTP. Lazy so `next build` works without `DATABASE_URL`.
 - `lib/db/schema.ts` — the six tables. `lib/db/users.ts` — `ensureUser()`, the Auth.js-to-Postgres bridge.
@@ -245,6 +247,46 @@ Known limitations, recorded rather than hidden:
 **Model choice.** `GEMINI_MODEL` is `gemini-3.5-flash-lite`, chosen in phase 2 because `gemini-4-hydrogen` allows only 5 requests per minute on the free tier. `npm run calibrate` is the tool for revisiting it.
 
 The plan's five phases are all built. Anything further is new scope: the Gemini Live API, a second user, or retrying guest mode from the backup branch.
+
+## User identity (known weakness, not yet fixed)
+
+**Sign-in is decided by GitHub id, but the `users` row is still found by
+email.** `ensureUser(email)` in `lib/db/users.ts` looks the row up by
+`lower(email)`. `tests/db/identity.test.ts` pins what that means:
+
+- The email Auth.js reports is the account's **public** profile email if one
+  is set, otherwise the **primary** address. Either changing on GitHub (a new
+  primary, or making an email public or private) changes it.
+- On the next sign-in, `ensureUser(newEmail)` finds nothing and **creates a
+  new, empty `users` row**. The history is not deleted. It stays under the old
+  row's id, but nothing reads it any more: home, history and progress all show
+  an empty account.
+- Existing sessions are unaffected until they expire, because the JWT carries
+  the old `appUserId`. The switch happens at the next sign-in.
+- With `ALLOWED_GITHUB_IDS` set you are still let in, into the empty account.
+  With only `ALLOWED_EMAILS`, the new address is refused outright unless it is
+  listed.
+
+**Recovery today (manual):** re-point the new address at the old row. Delete
+the new empty row, then `update users set email = '<new>' where id = '<old
+id>'`. Do it on production only with a snapshot first (DEPLOY.md section 7).
+
+**Proposed fix (not implemented):** key users by the GitHub id.
+
+1. Additive migration: `users.github_id text` (nullable), with a unique
+   partial index `where github_id is not null`.
+2. `ensureUser({ githubId, email })` in the `jwt` callback (where `account.
+   providerAccountId` and `profile.id` are both available on sign-in):
+   look up by `github_id` first; if not found, look up by email and **attach**
+   the id to that row (the one-time link for existing users); if neither
+   exists, insert with both.
+3. On every sign-in, update `users.email` to the current address, so the
+   column stays informative but stops being an identity.
+4. Then `users_email_lower_idx` can stop being unique, a later and separate
+   additive change.
+
+That makes an email change a no-op for history, and it makes the allowlist and
+the identity agree on what "this account" means.
 
 ## Rolled back attempts
 
