@@ -15,7 +15,7 @@ Phases 1 to 5 are code-complete and committed on `main`, pushed to https://githu
 - Phase 5: an atomic daily cap, a per-minute burst cap, Gemini timeouts and classified failures, idempotent evaluation, structured request logging, security headers, error boundaries, and `DEPLOY.md`.
 - Post-incident hardening (28 Nov): `lib/db-guard.ts` so a database failure is a classified 503 rather than a bare 500, `npm run db:check`, and a `/api/health` that reports schema drift.
 - Feature A (retry a question and compare) and the UI redesign (Stages 1 and 2), both on `main`.
-- Hardening round 2 (29 Nov, branch `hardening-round-2`, **not yet merged**):
+- Hardening round 2 (29 Nov, **merged to `main` and deployed**, commit `54305ad`):
   - `SMOKE_TEST.md` and `npm run smoke -- <url>`.
   - A predeploy gate that fails a production build whose database is behind.
   - The allowlist by GitHub numeric id.
@@ -27,12 +27,16 @@ Phases 1 to 5 are code-complete and committed on `main`, pushed to https://githu
 Lint, typecheck, build and tests all pass. What has been checked against live services:
 
 - `.env.local` exists with all eight values filled in.
-- **`0000`–`0006` are applied to both Neon branches, `dev` and `production`. `0007_overall_core` (hardening round 2) is applied to `dev` only. Production waits for approval, and must get it BEFORE the branch merges, or the new build gate fails the deploy (by design).** `0006` (feature A's `answers.retry_of_answer_id`) reached production on 28 Nov 2026, after feature A had already been deployed without it - `/api/health` reported `schema_behind` naming `0006_perfect_gorgon` until it was applied. Confirmed by querying `drizzle.__drizzle_migrations` on each, and on production by checking that `rate_buckets`, `feedback.prompt_version`, `vocab_notebook.next_review`, `answers.client_token`, `mistakes_user_pair_folded_idx` and the ten-value `mistake_category` enum all exist.
+- **All eight migrations (`0000`–`0007`) are applied to both Neon branches, `dev` and `production`.** `0007_overall_core` reached production on 29 Nov 2026, after a snapshot and before the merge. `npm run db:check` against production reported `in sync (8/8 applied)` on 29 Nov. `0006` (feature A's `answers.retry_of_answer_id`) reached production on 28 Nov 2026, after feature A had already been deployed without it - `/api/health` reported `schema_behind` naming `0006_perfect_gorgon` until it was applied. Confirmed by querying `drizzle.__drizzle_migrations` on each, and on production by checking that `rate_buckets`, `feedback.prompt_version`, `vocab_notebook.next_review`, `answers.client_token`, `mistakes_user_pair_folded_idx` and the ten-value `mistake_category` enum all exist.
 - The Gemini `interactions` call has been exercised live for both shapes — a Part 1 question, and an evaluation with inline audio — and returns schema-valid JSON.
-- The app is deployed on Vercel with all seven environment variables set, and `https://ieltsspeakingcoach.vercel.app/api/health` returns 200.
+- The app is deployed on Vercel. Production deployment `dpl_8nX9fgNtSCMmX2VWTke1zUf86nJb` serves commit `54305ad`.
+- **The predeploy gate works on Vercel.** That build's log shows `predeploy: production build: checking the production schema (8 migrations in this build)...` then `passed: production schema in sync (8/8 migrations applied).` So Vercel runs `npm run build` (and with it `prebuild`), `DATABASE_URL` is available at build time, and Node runs the `.mts` scripts natively.
+- `npm run smoke -- https://ieltsspeakingcoach.vercel.app` passed all 9 checks on 29 Nov: health 200 with `schema 8/8 applied`, `/login` 200, `/` redirects to `/login`, `POST /api/question` signed out is 401 JSON, and CSP, nosniff, `X-Frame-Options: DENY` and HSTS present with no `X-Powered-By`.
 - The calibration harness has run against the real model: 36 of 36 calls succeeded, band ordering holds, run-to-run spread is 0 or 0.5.
 
-Still unverified end to end: **GitHub sign-in against the deployed app, and a full recorded answer through a browser.** Nothing has been tried on a phone. Until one real answer has been recorded, marked and saved in production, the core loop is unproven in production — every table there is still empty except `users`.
+Still unverified end to end: **GitHub sign-in against the deployed app, and a full recorded answer through a browser.** Nothing has been tried on a phone. When 0007 was applied (29 Nov), production's `feedback` table had 0 rows. Until one real answer has been recorded, marked and saved in production, the core loop is unproven there. `SMOKE_TEST.md` is the checklist for doing it.
+
+**Open security item:** the production `neondb_owner` password has been exposed in a chat transcript more than once (27 Nov, and again on 29 Nov in a screenshot). As of 29 Nov it had **not** been rotated: the live deployment still connected with it. Rotate it on `production` and `dev`, update `DATABASE_URL` in Vercel and `.env.local`, and redeploy.
 
 `IELTS_Speaking_Coach_Project_Plan.md` (plan date 26 Nov 2026) is the authoritative spec. Read it before making architectural choices; update it when a decision in it changes, and keep this file in sync with what actually exists.
 
@@ -113,7 +117,7 @@ The quality gate before calling a phase done is `npm run lint && npm run typeche
 
 `npm run test` uses Node's built-in `node:test` runner — **no test-runner dependency**. It compiles with `tsconfig.tests.json` into a gitignored `.testbuild/`, the same trick the calibration harness uses. The database-backed tests (user isolation, the daily-cap race, idempotency) **skip with a reason** when `DATABASE_URL` is unset, so point it at a disposable branch to run them; they insert and then delete throwaway users, so never aim them at production.
 
-**`0000`–`0006` are applied to both `dev` and `production`** as of 28 Nov 2026. **`0007_overall_core` is on `dev` only** (29 Nov), waiting for approval for production. `npm run db:check` is how you confirm that rather than trusting this paragraph — it reads the target database and exits non-zero if it is behind.
+**All eight migrations (`0000`–`0007`) are applied to both `dev` and `production`** as of 29 Nov 2026. `npm run db:check` is how you confirm that rather than trusting this paragraph — it reads the target database and exits non-zero if it is behind.
 
 **The predeploy gate** (`scripts/predeploy-check.mts`, npm's `prebuild`) does the same comparison inside every Vercel production build and fails the build when production is behind, so the previous deployment keeps serving. The decision is the pure `decideGate()` in `lib/deploy-gate.ts`. It does not load `.env.local`, never prints the URL or a driver error, and treats an unreachable database as a warning, not a failure. `--simulate=<scenario>` shows any outcome with no connection. The order is therefore always **migrate production, then merge**.
 
@@ -235,14 +239,22 @@ System by default; a System / Light / Dark switch (`components/ThemeToggle.tsx`)
 
 ## Current phase
 
-Phases 1 to 5, feature A and UI redesign Stages 1 and 2 are on `main` and deployed. Hardening round 2 is finished on its branch and waiting for the production steps in `DEPLOY.md`. The remaining work is mostly verification, not construction.
+Phases 1 to 5, feature A, UI redesign Stages 1 and 2, and hardening round 2 are all on `main` and deployed. Production's schema matches `main`. The remaining work is verification with a real account on a real phone, not construction.
 
-**What is actually true right now (29 Nov 2026):**
+**Verified in production (29 Nov 2026):**
 
-- `0000`–`0006` are on `dev` and `production`; `0007` is on `dev` only. `npm run db:check` confirms either.
-- `https://ieltsspeakingcoach.vercel.app/api/health` returned 200 with 7/7 on 29 Nov.
-- Lint, typecheck, build and 268 offline tests pass on `hardening-round-2`. The 22 database tests pass against `dev`.
-- Whether production holds any practice data yet is unknown: nothing in round 2 read production.
+- All eight migrations applied: `npm run db:check` against production shows `in sync (8/8 applied)`.
+- The live build is `54305ad`, and its build log shows the schema gate checking production and passing.
+- `npm run smoke` passes all 9 anonymous checks: health, schema counts, route protection, the 401 JSON contract and the security headers.
+- Lint, typecheck, build and 268 offline tests pass on `main`. The 22 database tests pass against `dev`.
+
+**Not verified in production:**
+
+- GitHub sign-in on the deployed URL.
+- Recording, marking and saving an answer, retry and compare, history after a reload, progress, saving a phrase, and sign-out: the whole `SMOKE_TEST.md` checklist.
+- Anything on a phone, including the live level meter on iPhone Safari.
+- Sign-in by `ALLOWED_GITHUB_IDS`. It is not set in Vercel yet, so production still uses the deprecated email list (and logs a warning on each sign-in).
+- The rotated database password (see the open security item under Status).
 
 **What still has not been done, and matters most:** record one real answer through the deployed app on a phone. Sign in with GitHub, answer a Part 1 question, and confirm the result saves and appears in history and progress. Everything else is inference until that happens.
 
@@ -259,8 +271,9 @@ Known limitations, recorded rather than hidden:
 - `script-src 'unsafe-inline'` remains in the CSP (see `next.config.ts`).
 - Audio duration is client-reported and only range-checked; the byte limit is the real server-side guard, because the server cannot measure duration without decoding.
 - The notebook search uses `ILIKE '%...%'`, which no btree index can serve. Fine at this size; `pg_trgm` would be the fix if it ever is not.
-- Vercel's `DATABASE_URL` is set for **both** Production and Preview, and both point at the `production` branch. A preview deploy can therefore write to real data. `DEPLOY.md` section 2 says they should be split.
+- Vercel's `DATABASE_URL` is set for **both** Production and Preview, and both point at the `production` branch. A preview deploy can therefore write to real data. `DEPLOY.md` section 2 says they should be split. The steps are written up but not yet done.
 - The `dev` branch has a TTL and expires **2026-12-26**. An expired Neon branch is deleted with its data.
+- The Neon snapshot branches (`before-0002-0006`, `sqlcheck-phase4`, `before-0006`, `before-0007`) were deleted on 29 Nov at the owner's request. Only `production` and `dev` remain. The point-in-time restore window on this project is **6 hours** (`history_retention_seconds = 21600`), not the 7 days `DEPLOY.md` sections 6 and 7 state. Take a snapshot branch before any risky production change.
 - Two calibration fixtures still score above their labels; see `CALIBRATION_REVIEW.md`.
 - Nothing has been exercised on a real phone yet. `SMOKE_TEST.md` is the checklist for doing it.
 - The request id of a failed API call is in the JSON body and `x-request-id`, but **not shown on screen**. On a phone you find the log line by time and route. Showing a short reference in the error message would be a small component change, left for the UI branch.
