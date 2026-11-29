@@ -1,6 +1,6 @@
 # Multi-user design
 
-**Status: design approved by the owner on 30 Nov 2026 (items A–F approved). Stage 2 (schema and identity, `dev` only) is in progress.** Nothing in this file is built yet. Where it says "will", read "will, once approved". Two security reviews are incorporated:
+**Status: design approved by the owner on 30 Nov 2026 (items A–F approved). Stage 2 (schema and identity) is built on branch `multi-user` and migration `0008_public_firedrake` is applied to the Neon `dev` branch only (`db:check` 9/9). It is awaiting the owner's approval. Production is untouched: it is still at 8/8 (`0000`–`0007`), and nothing has been merged or deployed.** Stage 3 onwards (`auth.ts`, routes, pages, sign-in decision, sign-up, settings, admin UI) is not built; where this file describes those, read "will". Two security reviews are incorporated:
 - revision 2 addressed the first review's 1 blocker and 3 high findings;
 - revision 3 addresses the second review's 1 blocker (a session revived through Auth.js's public update trigger) and its medium and low findings.
 
@@ -248,7 +248,7 @@ Signing someone out therefore needs a place that can write cookies. The design:
 - **Server actions that end a session** (`deleteAccount`, change password, a confirmed sign-out) call `signOut()` themselves.
 - **`USERS_ENABLED=0`** makes the helpers refuse every non-admin with "The app is paused for maintenance. Your data is safe." This happens before any cap or Gemini call. Admins are unaffected.
 - **Disabling** sets `users.disabled_at` **and bumps `session_version`**, so re-enabling does not revive old sessions.
-  - An admin can't disable themselves; the condition is in the `WHERE` clause.
+  - An admin can't disable any admin, themselves included, so two admins can never disable each other. The conditions (`id <> actor`, `role <> 'admin'` on the target, and an enabled-admin actor) are in the `WHERE` clause.
   - A disabled user who signs in sees "This account is disabled."
 - **Auth.js's own logger is replaced** (the `logger` option in `NextAuth({...})`). The default prints `err.stack`, and drizzle's error text contains `params: <values>`, which can include emails, hashes and invite ids. The replacement logs only the error class, the step and the SQLSTATE. Every database call in callbacks and auth actions goes through `dbCall` and is caught there.
 
@@ -353,7 +353,7 @@ Rejected:
 - **Users:**
   - the total count;
   - a list with email **and whether it is verified**, role, created date, last active date (the most recent `sessions.started_at` or `api_requests.created_at`, computed in SQL with no new column), providers, and disabled status. Unverified emails can repeat (approval item F), so the verified flag and the providers are what tell two rows apart;
-  - disable and enable through `setUserDisabled(adminId, targetId, disabled)`, with `where id = $target and id <> $admin`. Disabling also bumps `session_version`.
+  - disable and enable **non-admin** users through `setUserDisabled(adminId, targetId, disabled)`, with `where id = $target and id <> $admin and role <> 'admin'` and an enabled-admin actor. An admin target is refused, not only the acting admin. Disabling also bumps `session_version`.
 - **Never shown, anywhere:** another user's transcripts, feedback, mistakes or vocab. A structure test checks that `lib/db/admin.ts` neither imports those tables nor names them (`answers`, `feedback`, `mistakes`, `vocab_notebook`) in SQL text.
 
 ## 8. Schema changes: migration `0008` (Stage 2, `dev` only)
@@ -454,9 +454,12 @@ findVerifiedEmailOwner(email: string): Promise<string | null>;             // co
 findCredentialsUser(email: string):
   Promise<{ userId: string; passwordHash: string; disabledAt: Date | null } | null>;
 createUserWithAccount(input: {
-  provider: Provider; providerAccountId: string | "self"; // "self" = use the new users.id (credentials)
+  provider: Provider; providerAccountId: string | "self"; // "self" = use the new users.id; credentials only, and required for credentials
   email: string; emailVerified: boolean; inviteId: string; passwordHash: string | null;
 }): Promise<{ userId: string } | { error: "invite_unavailable" | "account_exists" | "email_in_use" }>;
+// Throws, before any statement (so an invite is never touched), on an empty email, on "self" with a
+// non-credentials provider, and on credentials without "self". Never sets email_verified_at for github,
+// whatever emailVerified says.
 linkAccount(userId: string, provider: Provider, providerAccountId: string):
   Promise<"linked" | "already_linked" | "linked_elsewhere" | "provider_taken">;
 listAccounts(userId: string): Promise<Array<{ provider: Provider; createdAt: Date }>>;
@@ -464,11 +467,12 @@ setPassword(userId: string, passwordHash: string): Promise<{ sessionVersion: num
 markNoticeSeen(userId: string): Promise<void>;
 
 // invites.ts
-createInvite(adminId: string, i: { codeHash: string; maxUses: number; expiresAt: Date; label: string | null }): Promise<{ id: string }>;
+createInvite(adminId: string, i: { codeHash: string; maxUses: number; expiresAt: Date; label: string | null }): Promise<{ id: string } | null>; // null when the actor is not an enabled admin
 checkInvite(codeHash: string): Promise<{ inviteId: string } | null>;   // valid now; does not redeem
-listInvites(): Promise<InviteRow[]>;
-revokeInvite(inviteId: string): Promise<boolean>;
-clearInviteLabel(inviteId: string): Promise<boolean>;
+listInvites(adminId: string, limit = 200): Promise<InviteRow[]>;   // empty for a non-admin actor
+revokeInvite(adminId: string, inviteId: string): Promise<boolean>;
+clearInviteLabel(adminId: string, inviteId: string): Promise<boolean>;
+// Each invite function checks the acting admin (enabled, role admin) in its WHERE clause.
 
 // tokens.ts
 createSignupToken(t: { tokenHash: string; email: string; inviteId: string; expiresAt: Date }): Promise<void>; // prunes expired
@@ -485,10 +489,18 @@ consumeLimit(scope: LimitScope, keyHash: string, cap: number): Promise<boolean>;
 countUsers(): Promise<number>;
 listUsersForAdmin(): Promise<AdminUserRow[]>; // email, role, created, lastActive, providers, disabledAt
 setUserDisabled(adminId: string, targetUserId: string, disabled: boolean): Promise<boolean>;
+// Requires an enabled-admin actor. Refuses the acting admin and any admin target. False when nothing matched.
 
 // account.ts
 deleteAccount(userId: string): Promise<"deleted" | "last_admin">;
-exportAccount(userId: string): Promise<AccountExport>;
+// A deadlock (SQLSTATE 40P01) from the last-admin guard throws the retryable AccountDeleteContention, never "deleted".
+// A user who is already gone counts as "deleted".
+exportAccount(userId: string): Promise<AccountExport>;   // not built yet (Stage 5)
+
+// queries.ts (existing module, changed in Stage 2)
+saveEvaluation(...): // throws SessionNotOwnedError, writing nothing, for a session that is not the user's
+// vocab.ts
+addVocab(userId, { ..., sourceAnswerId? }): // stores null for a sourceAnswerId the user does not own
 ```
 
 **auth-builder, `lib/auth/`.** These are the only callers of `auth()`.
@@ -570,6 +582,9 @@ ui-builder keeps all markup and styles in those folders.
 
 - **The owner-link script must be run and verified against production before the Stage 3 code is merged.** Otherwise your next sign-in is a "new account in closed mode" and is refused. Recovery would then be the SQL in `DEPLOY.md`.
 - The order is: snapshot, migrate, link and verify (dry run), set env vars, merge, sign in.
+- **Apply `0008` only with `npm run db:migrate`**, which runs it in one transaction. Never paste it statement by statement into the Neon SQL editor: it drops the old unique email index before it creates the two new ones, so a partial run leaves the table with no email index.
+- **`scripts/link-owner-account.mts` and `DATABASE_URL`.** The script uses a `DATABASE_URL` already set in the shell in preference to `.env.local`, because `process.loadEnvFile` does not override an existing variable. An exported but **empty** `DATABASE_URL` also wins, and the script then fails. So for production the owner sets `DATABASE_URL` in the shell and must check the endpoint the dry run prints before running `--apply`. Do not run `--apply` against `dev`: the database tests fail if `dev` holds an enabled admin they did not create (`CLAUDE.md`, Commands).
+- **Between applying `0008` to production and merging Stage 3, do not change the GitHub email or `ALLOWED_EMAILS`.** The legacy `ensureUser` has no unique email index left to stop it creating a duplicate row.
 - **Rollback after Stage 3 is the kill switches, not a code revert to pre-Stage-3 `main`** (approval item E).
 
 ## 15. Not in scope (recorded)
