@@ -1,6 +1,8 @@
 # Multi-user design
 
-**Status: Stage 1 draft, revision 2, awaiting the owner's approval (30 Nov 2026).** Nothing in this file is built yet. Where it says "will", read "will, once approved". Revision 2 incorporates the Stage 1 security review: 1 blocker and 3 high findings, all addressed below.
+**Status: Stage 1 draft, revision 3, awaiting the owner's approval (30 Nov 2026).** Nothing in this file is built yet. Where it says "will", read "will, once approved". Two security reviews are incorporated:
+- revision 2 addressed the first review's 1 blocker and 3 high findings;
+- revision 3 addresses the second review's 1 blocker (a session revived through Auth.js's public update trigger) and its medium and low findings.
 
 The goal, from `MULTI_USER_TASK.md`: an invite-only app with sign-in by Google, GitHub, or email and password. It stays free, with a daily limit per user. Each person's data is private to them and can be deleted. Guest mode is out of scope, and `backup/guest-attempt-20261127` stays untouched.
 
@@ -11,10 +13,10 @@ These are the places where the design does something other than what `MULTI_USER
 | # | Brief says | Design does | Why |
 |---|---|---|---|
 | A | Email-verification tokens for a newly created user | **Accounts are created only after the email is verified**, from `signup_tokens`, which exist before the user does. The password is set on the verify page. | Under the brief's design, anyone who knows your email could create a pending account with *their* password. If you then clicked the verification link sent to you, you would activate a password they know. See section 3. |
-| B | A global cap on non-admin *evaluations*, default 60 | A global cap on non-admin *Gemini requests* (`GLOBAL_DAILY_REQUEST_CAP`), default 150, which is about 60 marked answers plus their questions. The per-user limit of 10 still counts evaluations only. | Generating questions uses the provider's quota too. Counting evaluations alone would let invited users drain it anyway. See section 5. |
+| B | A global cap on non-admin *evaluations*, default 60 | **Two** global non-admin caps: evaluations (`GLOBAL_DAILY_EVAL_CAP`, default 60, as in the brief) **and** all Gemini requests (`GLOBAL_DAILY_REQUEST_CAP`, default 150). The per-user limit of 10 counts evaluations only. | Strictly stronger than the brief. Generating questions uses the provider's quota too, so counting evaluations alone would let invited users drain it anyway. See section 5. |
 | C | Logs use "a hashed id" | Logs keep `users.id`. | It is a random UUID with nothing personal in it, and it is what lets you find the matching database row when debugging. A keyed hash of it would hide nothing from someone who can already see the database. |
 | D | Migrations purely additive | `0008` is additive **except for one index swap**. It drops the unique `users_email_lower_idx` and adds a unique index on verified emails only. | Without it, an unverified GitHub email or an abandoned sign-up could claim your address and block you (your decision 3). It is safe: production's only row has a null `email_verified_at`. |
-| E | Rollback: "Code can be reverted. The migrations stay." | **After Stage 3 merges, the rollback is the kill switches** (`SIGNUP_MODE=closed`, `USERS_ENABLED=0`), **never a code revert to pre-Stage-3 `main`**. | Once duplicate emails are allowed, the old `ensureUser` (a `limit 1` by email with no `ORDER BY`) could attach your sign-in to someone else's row. If code must go back, revert to a commit that has the new identity code. |
+| E | Rollback: "Code can be reverted. The migrations stay." | **After Stage 3 merges, the rollback is the kill switches** (`SIGNUP_MODE=closed`, `USERS_ENABLED=0`), **never a code revert to pre-Stage-3 `main`**. | Once duplicate emails are allowed, the old `ensureUser` (a `limit 1` by email with no `ORDER BY`) could attach your sign-in to someone else's row. If code must go back, revert only to a commit after Stage 3. The kill switches don't cover a bug in the admin or identity code itself; that needs a fix forward or a revert within the post-Stage-3 history. |
 | F | Refuse any provider whose email already belongs to another account | Refuse only when the provider **vouches** for the email (Google with `email_verified`). An unverified GitHub email is never compared. | An email the provider doesn't vouch for proves nothing, so a duplicate unverified row is harmless. Comparing it would reveal, to anyone holding an invite, which emails have accounts. |
 
 ## 0. Decisions already taken (owner, after Stage 0)
@@ -138,7 +140,12 @@ Rejected:
 
 **Accounts with a password are created only after the email is verified** (approval item A).
 
-1. **`/signup`, email path.** The visitor enters an email and the invite code. The response, **"Check your inbox"**, is returned immediately. Everything that depends on whether the email exists runs after the response, in `after()` from `next/server`, so the timing reveals nothing:
+1. **`/signup`, email path.** The visitor enters an email and the invite code. Three checks run first, and none of them depends on the email:
+   - the per-IP sign-up limit, which answers `rate_limited`: "Too many attempts from this network. Please try again later.";
+   - the mode check;
+   - the invite check.
+
+   After those, the response, **"Check your inbox"**, is returned immediately. Everything that depends on whether the email exists runs after the response, in `after()` from `next/server`, so the timing reveals nothing. **Every `after()` body catches its own errors** and logs only a fixed kind, because Next logs an uncaught error from `after()` with its message.
    - If the email already belongs to a verified user, we send a "you already have an account" email, worded for how they signed up (with Google, with GitHub, or with a password and a reset link). No token is created.
    - Otherwise we create a `signup_tokens` row. The token is 256 random bits; the row stores its SHA-256 as `token_hash` (unique), plus the `email`, the `invite_id` (NOT NULL) and `expires_at` 24 hours ahead. Then we send the link.
 2. **The link is `/verify#t=<token>`.**
@@ -165,7 +172,8 @@ Rejected:
 **Change password** (Settings, credentials users only).
 - The current password is required.
 - Each attempt uses a slot in the same login limits.
-- After the change it bumps `session_version`, then re-issues the **current** session through Auth.js's update trigger. The `jwt` callback takes the new `sv` from its own database read, never from data sent by the client. Other sessions are signed out; this one stays.
+- After the change it bumps `session_version`, which signs out **every** session, this one included. The action then calls `signOut()` and sends the person to `/login?error=password_changed` to sign in with the new password.
+- **No session is ever re-issued with a new `sv`.** Auth.js's update trigger is public: `POST /api/auth/session` runs the `jwt` callback with `trigger: "update"` after only a CSRF check (`@auth/core/src/lib/index.ts:77-84`), and anyone holding the cookie can get the CSRF pair. If that trigger adopted the current `sv`, a stolen cookie could bring back a session that a reset or a disable had ended.
 
 **Password hashing.**
 - `node:crypto` scrypt, the async version (never `scryptSync` while handling a request).
@@ -219,6 +227,7 @@ Signing someone out therefore needs a place that can write cookies. The design:
 
   - The callback never returns null.
   - It never trusts a `state` or `role` left in the token by an earlier call; both are rewritten every time.
+  - **It treats `trigger: "update"` like any other call.** It ignores the client's `data` completely, and it never changes `sv` or `appUserId` on any path except a sign-in. `sv` is only ever compared with the database, never copied from it. A test pins that an `ended` token stays `ended` after an update.
   - The `session` callback exposes `id` and `role` **only when the state is `ok`**, plus the state itself.
 - **Every check goes through one helper.** `requireUser()`, `requirePageUser()`, `requireAdmin()` and `getViewer()` (used by the layout) are the only callers of `auth()`. A structure test fails if any file outside `lib/auth/` imports `auth` from `@/auth`. The helpers act on the state:
 
@@ -229,9 +238,13 @@ Signing someone out therefore needs a place that can write cookies. The design:
   | `ended` | 401 | redirect to `/auth/end?reason=ended` |
   | `ok`, non-admin, `USERS_ENABLED=0` | 503 maintenance | maintenance notice |
 
-- **`/auth/end` is a route handler.** It calls `signOut()`, which can clear the cookie in a route handler, then redirects to `/login?error=<reason>`. It accepts only the reasons it knows and otherwise uses `ended`. It reveals nothing and changes nothing except the caller's own cookie. It is on the public list, so it works whatever state the cookie is in.
+- **`/auth/end` is a route handler.**
+  - It reads the state through the helper itself. **When the state is `ok`, it changes nothing and redirects to `/`**, so another site can't use it to sign someone out.
+  - Otherwise it calls `signOut()`, which can clear the cookie in a route handler, then redirects to `/login?error=<reason>`. It accepts only the reasons it knows and otherwise uses `ended`.
+  - It is on the public list, so it works whatever state the cookie is in.
+  - It is **excluded from the `proxy.ts` matcher**, so the proxy can't add a refreshed session cookie to the same response. Stage 3 checks the response headers to confirm the cookie is really cleared.
 - **`proxy.ts` no longer redirects signed-in visitors away from `/login` or `/signup`.** With a cookie the proxy can't judge, that redirect and the page's redirect to `/auth/end` would bounce forever. The `/login` and `/signup` pages do that redirect themselves, using the helper, and only when the state is `ok`.
-- **Server actions that end a session** (`deleteAccount`, a confirmed sign-out) call `signOut()` themselves.
+- **Server actions that end a session** (`deleteAccount`, change password, a confirmed sign-out) call `signOut()` themselves.
 - **`USERS_ENABLED=0`** makes the helpers refuse every non-admin with "The app is paused for maintenance. Your data is safe." This happens before any cap or Gemini call. Admins are unaffected.
 - **Disabling** sets `users.disabled_at` **and bumps `session_version`**, so re-enabling does not revive old sessions.
   - An admin can't disable themselves; the condition is in the `WHERE` clause.
@@ -253,7 +266,8 @@ Every Gemini call (question, evaluation, model answer) uses a request against th
 | Per-user daily requests | everyone, admin included | every Gemini request | `DAILY_REQUEST_CAP` (exists) | 40 (unchanged; this is "admin keeps the current cap") |
 | Per-user burst | everyone | every Gemini request, per clock minute | `BURST_REQUEST_CAP` (exists) | 6 (unchanged) |
 | Per-user daily evaluations | non-admin | `/api/evaluate` only | `USER_DAILY_EVAL_CAP` | 10 |
-| Global daily | non-admin, all users together | every Gemini request | `GLOBAL_DAILY_REQUEST_CAP` | 150 |
+| Global daily evaluations | non-admin, all users together | `/api/evaluate` only | `GLOBAL_DAILY_EVAL_CAP` | 60 (the brief's number) |
+| Global daily requests | non-admin, all users together | every Gemini request | `GLOBAL_DAILY_REQUEST_CAP` | 150 |
 | Login, per (email, IP) pair | anyone | each credentials attempt, including change-password | none (constant) | 10 an hour |
 | Login, per email | anyone | each credentials attempt | none | 50 an hour, deliberately looser, so a stranger can't easily lock you out |
 | Login, per IP | anyone | each credentials attempt | none | 30 an hour |
@@ -266,7 +280,7 @@ Every Gemini call (question, evaluation, model answer) uses a request against th
 - **Set `GLOBAL_DAILY_REQUEST_CAP` below the model's free-tier requests per day, minus your own 40.** Only you can check that number.
 - **Order and atomicity.**
   - Each counter is a single `insert ... on conflict do update ... where used < cap` statement, as today.
-  - `consumeDailyAllowance(userId, route, { role })` takes them in this order: per-user day, per-user evaluations (non-admin, evaluate only), burst, global (non-admin).
+  - `consumeDailyAllowance(userId, route, { role })` takes them in this order: per-user day, per-user evaluations (non-admin, evaluate only), burst, global evaluations (non-admin, evaluate only), global requests (non-admin).
   - A refusal refunds the earlier units.
   - **Each window start is computed once per call and passed as a literal** to both the consume and the refund, so a refusal at midnight can't refund the next day's bucket. This also fixes the existing day and burst pair.
   - `role` is optional and defaults to `'user'` (the strictest), so the existing cap-race tests compile and keep passing unchanged.
@@ -275,7 +289,7 @@ Every Gemini call (question, evaluation, model answer) uses a request against th
   - Evaluation limit: "You've used today's 10 marked answers. The limit resets at midnight UTC."
   - Global limit: "Today's shared limit has been reached. Please try again tomorrow." Neither message mentions other users.
 - **Where the counters live.** The per-user evaluation counter is a new `rate_window` value, `day_evaluate`, in `rate_buckets` (user-owned, so it cascades). Everything not owned by a user goes in one new table, `limit_buckets (scope text, key_hash text, window_start timestamptz, used int, PK (scope, key_hash, window_start))`.
-  - The scopes are `global_requests`, `login_pair`, `login_account`, `login_ip`, `signup_ip`, `reset_ip`, `token_ip` and `email_send`.
+  - The scopes are `global_evaluations`, `global_requests`, `login_pair`, `login_account`, `login_ip`, `signup_ip`, `reset_ip`, `token_ip` and `email_send`.
   - The window length follows from the scope, in code.
   - Each consume statement also deletes that scope's rows older than two windows, so the table prunes itself without a scheduled job.
 - **Hashing.** `key_hash` is `HMAC-SHA256(key, value)` with a key derived from `AUTH_SECRET` by HKDF, using the label `"limit-key-v1"`, so no new secret is needed.
@@ -296,8 +310,10 @@ Rejected:
 ## 6. Privacy
 
 - **Account deletion** is a Settings action, `deleteAccount`.
-  - It is one statement: `delete from users where id = $1 and (role <> 'admin' or exists (select 1 from users where role = 'admin' and id <> $1 and disabled_at is null))`. Every FK that references `users` cascades, except `invites.created_by`, which is set to null. The last enabled admin therefore can't delete themselves, because the condition is in the `WHERE` clause.
-  - It also deletes every `signup_tokens` row with the account's `lower(email)`.
+  - It is one statement: `delete from users where id = $1 and (role <> 'admin' or exists (select 1 from users where role = 'admin' and id <> $1 and disabled_at is null for update))`. Every FK that references `users` cascades, except `invites.created_by`, which is set to null.
+    - The last enabled admin can't delete themselves, because the condition is in the `WHERE` clause.
+    - `for update` locks the other admin's row. If two admins delete themselves at the same moment, Postgres detects the deadlock and aborts one, so one admin always remains.
+  - It also deletes the `signup_tokens` rows for the account's `lower(email)`, **but only when that email is verified**. An unverified GitHub email may belong to someone else, whose pending sign-up must not be cancelled.
   - To confirm, you type the account email, compared case-insensitively.
   - It finishes with `signOut()`.
   - **A structure test enumerates the schema itself** (drizzle `getTableConfig` over every `PgTable` export, not a list written by hand). It fails if:
@@ -334,7 +350,7 @@ Rejected:
   - revoke, and clear a label.
 - **Users:**
   - the total count;
-  - a list with email, role, created date, last active date (the most recent `sessions.started_at` or `api_requests.created_at`, computed in SQL with no new column), providers, and disabled status;
+  - a list with email **and whether it is verified**, role, created date, last active date (the most recent `sessions.started_at` or `api_requests.created_at`, computed in SQL with no new column), providers, and disabled status. Unverified emails can repeat (approval item F), so the verified flag and the providers are what tell two rows apart;
   - disable and enable through `setUserDisabled(adminId, targetId, disabled)`, with `where id = $target and id <> $admin`. Disabling also bumps `session_version`.
 - **Never shown, anywhere:** another user's transcripts, feedback, mistakes or vocab. A structure test checks that `lib/db/admin.ts` neither imports those tables nor names them (`answers`, `feedback`, `mistakes`, `vocab_notebook`) in SQL text.
 
@@ -400,7 +416,10 @@ New tests, by stage:
   - `auth` imported only in `lib/auth/`;
   - only the CTE inserts into `users`;
   - a missing `sv` counts as 0;
+  - an `ended` or `disabled` token stays so after `trigger: "update"`, whatever `data` is sent;
   - each session state maps to the right response;
+  - `/auth/end` changes nothing when the state is `ok`;
+  - every `after()` body catches its own errors;
   - password hashing round-trip and parameter parsing;
   - the dummy-hash path;
   - a custom Auth.js `logger` exists;
@@ -493,6 +512,8 @@ clientIp(headers: Headers): string | null;             // IPv6 grouped by /64
 - `credentials`
 - `disabled`
 - `ended`
+- `password_changed`
+- `rate_limited`, used only by sign-up, reset and token submission, where it doesn't depend on the email. Login uses `credentials` instead.
 - `invite_required`
 - `invite_invalid`
 - `signup_closed`
@@ -524,6 +545,7 @@ clientIp(headers: Headers): string | null;             // IPv6 grouped by /64
 | `SIGNUP_MODE` | 3 | `closed` (default) or `invite`. `open` behaves as `closed`. |
 | `USERS_ENABLED` | 4 | `0` puts the app in maintenance for non-admins. Unset or `1` means on. |
 | `USER_DAILY_EVAL_CAP` | 4 | default 10 |
+| `GLOBAL_DAILY_EVAL_CAP` | 4 | default 60 |
 | `GLOBAL_DAILY_REQUEST_CAP` | 4 | default 150 |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | 3 | Google OAuth client |
 | `APP_BASE_URL` | 3 | absolute base for links in emails |
