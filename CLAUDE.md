@@ -35,7 +35,7 @@ Phases 1 to 5 are code-complete and committed on `main`, pushed to https://githu
 Lint, typecheck, build and tests all pass. What has been checked against live services:
 
 - `.env.local` exists with all eight values filled in.
-- **All eight migrations (`0000`–`0007`) are applied to both Neon branches, `dev` and `production`.** `0007_overall_core` reached production on 29 Nov 2026, after a snapshot and before the merge. `npm run db:check` against production reported `in sync (8/8 applied)` on 29 Nov. `0006` (feature A's `answers.retry_of_answer_id`) reached production on 28 Nov 2026, after feature A had already been deployed without it - `/api/health` reported `schema_behind` naming `0006_perfect_gorgon` until it was applied. Confirmed by querying `drizzle.__drizzle_migrations` on each, and on production by checking that `rate_buckets`, `feedback.prompt_version`, `vocab_notebook.next_review`, `answers.client_token`, `mistakes_user_pair_folded_idx` and the ten-value `mistake_category` enum all exist.
+- **All eight migrations (`0000`–`0007`) are applied to both Neon branches, `dev` and `production`.** (`dev` also has `0008` from the `multi-user` branch; production does not. See the multi-user status above.) `0007_overall_core` reached production on 29 Nov 2026, after a snapshot and before the merge. `npm run db:check` against production reported `in sync (8/8 applied)` on 29 Nov. `0006` (feature A's `answers.retry_of_answer_id`) reached production on 28 Nov 2026, after feature A had already been deployed without it - `/api/health` reported `schema_behind` naming `0006_perfect_gorgon` until it was applied. Confirmed by querying `drizzle.__drizzle_migrations` on each, and on production by checking that `rate_buckets`, `feedback.prompt_version`, `vocab_notebook.next_review`, `answers.client_token`, `mistakes_user_pair_folded_idx` and the ten-value `mistake_category` enum all exist.
 - The Gemini `interactions` call has been exercised live for both shapes — a Part 1 question, and an evaluation with inline audio — and returns schema-valid JSON.
 - The app is deployed on Vercel. Production deployment `dpl_8nX9fgNtSCMmX2VWTke1zUf86nJb` serves commit `54305ad`.
 - **The predeploy gate works on Vercel.** That build's log shows `predeploy: production build: checking the production schema (8 migrations in this build)...` then `passed: production schema in sync (8/8 migrations applied).` So Vercel runs `npm run build` (and with it `prebuild`), `DATABASE_URL` is available at build time, and Node runs the `.mts` scripts natively.
@@ -46,7 +46,7 @@ Lint, typecheck, build and tests all pass. What has been checked against live se
 
 **Database password rotated (29 Nov 2026).** The `neondb_owner` password had been exposed in a chat transcript more than once. It was reset, `DATABASE_URL` in Vercel (Production) was updated, and production was redeployed as `dpl_85iqrRmvjEs8YZpB3UroA7oboGyZ`, after the edit. Health is 200 with the database reachable, and `.env.local` connects to `dev` (`db:check` in sync). **Never paste a connection string into a chat, an issue or a `Read-Host` label.** Use the masked prompt in `DEPLOY.md` section 4.
 
-**Multi-user work is in progress on branch `multi-user`, per `MULTI_USER.md`** (design approved 30 Nov 2026; nothing built or deployed yet).
+**Multi-user work is in progress on branch `multi-user`, per `MULTI_USER.md`** (design approved 30 Nov 2026). **Stage 2 (schema and identity) is built on `multi-user`, awaiting the owner's approval. Migration `0008_public_firedrake` is applied to the Neon `dev` branch only (`db:check` 9/9); production is still 8/8 and nothing is merged or deployed.** On that branch the gate gave lint and typecheck clean, 446 pass offline, and 515 pass / 0 fail / 0 skipped against `dev`. `auth.ts`, routes and pages are unchanged, and `ensureUser` is still how sign-in maps to a `users` row until Stage 3. `scripts/link-owner-account.mts` exists; only dry runs, against `dev`, have been made.
 
 `IELTS_Speaking_Coach_Project_Plan.md` (plan date 26 Nov 2026) is the authoritative spec. Read it before making architectural choices; update it when a decision in it changes, and keep this file in sync with what actually exists.
 
@@ -120,6 +120,8 @@ npm run smoke -- <url>  # anonymous checks against a deployment; no credentials
 npm run calibrate    # run the fixture transcripts against the real model
 npm run test         # node:test suite (unit, structural, and DB when DATABASE_URL is set)
 ```
+
+The DB tests on `dev` **fail, not skip,** if `dev` holds an enabled admin they did not create; `ALLOW_FOREIGN_ADMINS=1` opts out (test-only, not a runtime variable). So never run `link-owner-account --apply` against `dev`.
 
 The quality gate before calling a phase done is `npm run lint && npm run typecheck && npm run build && npm run test`.
 
