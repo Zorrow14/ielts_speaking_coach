@@ -17,6 +17,12 @@
  * Pronunciation gets its own chart because it is an indicator rather than a
  * band, and putting it on the same axes would imply it is as trustworthy as
  * the other three.
+ *
+ * The "Overall" line is the CORE overall (fluency, lexical, grammar), the
+ * number tracked toward a target. The four-criterion overall, which includes
+ * pronunciation, is deliberately not drawn: it would put the indicator back
+ * into the main chart by the side door. It stays in the table, labelled.
+ * The colour slot is unchanged, so the validated palette still holds.
  */
 import { useEffect, useMemo, useRef, useState } from "react";
 import {
@@ -56,7 +62,11 @@ const MIN_POINTS_FOR_TREND = 3;
 type Theme = { text: string; muted: string; grid: string; surface: string };
 
 const SERIES = {
-  overall: { label: "Overall", light: "#257de0", dark: "#338ced" },
+  overall: {
+    label: "Overall (fluency, vocabulary, grammar)",
+    light: "#257de0",
+    dark: "#338ced",
+  },
   fluency: { label: "Fluency", light: "#f47230", dark: "#e76624" },
   lexical: { label: "Lexical", light: "#00b894", dark: "#00a888" },
   grammar: { label: "Grammar", light: "#f2a600", dark: "#d28e05" },
@@ -181,7 +191,9 @@ export default function ProgressCharts({
         </p>
         <p className="muted">
           Lines are a 5-answer moving average, so one unusual answer does not
-          swing the trend. Individual answers are in the table below.
+          swing the trend. Overall here is fluency, vocabulary and grammar
+          only; pronunciation has its own chart below. Individual answers are
+          in the table.
         </p>
 
         {enoughData ? (
@@ -318,7 +330,7 @@ function ScoreChart({
         label: SERIES[name].label,
         data: series.map((point) =>
           name === "overall"
-            ? point.overallMa
+            ? point.overallCoreMa
             : name === "fluency"
               ? point.fluencyMa
               : name === "lexical"
@@ -519,7 +531,10 @@ function ScoreTable({
             <table className="data-table">
               <caption>
                 Individual estimates per answer, newest last. All figures are AI
-                estimates, not official IELTS bands.
+                estimates, not official IELTS bands. &ldquo;Overall&rdquo; is
+                fluency, vocabulary and grammar; &ldquo;With pron.&rdquo; also
+                includes the pronunciation indicator, and is shown only when
+                there is one.
               </caption>
               <thead>
                 <tr>
@@ -527,6 +542,7 @@ function ScoreTable({
                   <th scope="col">Date</th>
                   <th scope="col">Part</th>
                   <th scope="col">Overall</th>
+                  <th scope="col">With pron.</th>
                   <th scope="col">Fluency</th>
                   <th scope="col">Lexical</th>
                   <th scope="col">Grammar</th>
@@ -540,7 +556,12 @@ function ScoreTable({
                     <td>{index + 1}</td>
                     <td>{DAY_SHORT_FORMAT.format(new Date(point.createdAt))}</td>
                     <td>{point.part}</td>
-                    <td>{point.overall?.toFixed(1) ?? "n/a"}</td>
+                    <td>{point.overallCore?.toFixed(1) ?? "n/a"}</td>
+                    <td>
+                      {point.pronunciation !== null
+                        ? (point.overall?.toFixed(1) ?? "n/a")
+                        : "n/a"}
+                    </td>
                     <td>{point.fluency?.toFixed(1) ?? "n/a"}</td>
                     <td>{point.lexical?.toFixed(1) ?? "n/a"}</td>
                     <td>{point.grammar?.toFixed(1) ?? "n/a"}</td>

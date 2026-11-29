@@ -25,7 +25,8 @@ type Attempt = {
   answerId: string;
   createdAt: string;
   attempt: number;
-  overall: number | null;
+  /** Fluency, lexical and grammar only. Null until backfilled. */
+  overallCore: number | null;
   fluency: number | null;
   lexical: number | null;
   grammar: number | null;
@@ -38,7 +39,7 @@ type Comparison = {
   first: Attempt;
   latest: Attempt;
   delta: {
-    overall: number | null;
+    overallCore: number | null;
     fluency: number | null;
     lexical: number | null;
     grammar: number | null;
@@ -48,8 +49,13 @@ type Comparison = {
   introduced: Mistake[];
 };
 
+/**
+ * "Overall" here is the core overall (fluency, vocabulary, grammar). The
+ * four-criterion figure is not shown: this table leaves pronunciation out on
+ * purpose, and an overall that includes it would bring it back in.
+ */
 const CRITERIA = [
-  ["overall", "Overall"],
+  ["overallCore", "Overall (fluency, vocabulary, grammar)"],
   ["fluency", "Fluency and coherence"],
   ["lexical", "Lexical resource"],
   ["grammar", "Grammatical range and accuracy"],
@@ -201,7 +207,7 @@ export default function RetryComparison({ answerId }: { answerId: string }) {
           </thead>
           <tbody>
             {CRITERIA.map(([key, label]) => (
-              <tr key={key} className={key === "overall" ? "compare__overall" : undefined}>
+              <tr key={key} className={key === "overallCore" ? "compare__overall" : undefined}>
                 <th scope="row">{label}</th>
                 <td>{band(data.first[key])}</td>
                 <td>{band(data.latest[key])}</td>

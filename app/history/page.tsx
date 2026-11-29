@@ -5,6 +5,9 @@ import { ensureUser } from "@/lib/db/users";
 
 export const metadata = { title: "History | IELTS Speaking Coach" };
 
+/** Session averages are estimates too; the label sits beside both numbers. */
+const ESTIMATE = "AI estimates, not official IELTS bands";
+
 const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
   dateStyle: "medium",
   timeStyle: "short",
@@ -55,10 +58,28 @@ export default async function HistoryPage() {
                 <p className="muted">
                   {row.answerCount}{" "}
                   {row.answerCount === 1 ? "answer" : "answers"}
-                  {row.overall
-                    ? ` · overall estimate ${row.overall}`
-                    : " · not marked"}
+                  {row.overall === null ? " · not marked" : null}
                 </p>
+                {/* Core overall first; the four-criterion figure only when the
+                    session has a pronunciation figure. A null core shows
+                    nothing - never zero, never the other number. */}
+                {row.overall !== null &&
+                (row.overallCore !== null || row.hasPronunciation) ? (
+                  <p className="history__scores">
+                    {row.overallCore !== null ? (
+                      <span>
+                        Overall (fluency, vocabulary, grammar){" "}
+                        <strong>{row.overallCore}</strong>
+                      </span>
+                    ) : null}
+                    {row.hasPronunciation ? (
+                      <span className="muted">
+                        With pronunciation indicator {row.overall}
+                      </span>
+                    ) : null}
+                    <span className="estimate-note">{ESTIMATE}</span>
+                  </p>
+                ) : null}
               </Link>
             </li>
           ))}

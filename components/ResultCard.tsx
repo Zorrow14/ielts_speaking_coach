@@ -74,6 +74,15 @@ export default function ResultCard({
 }) {
   const bands = view?.criteria.filter((c) => c.key !== "pronunciation") ?? [];
   const pronunciation = view?.criteria.find((c) => c.key === "pronunciation");
+  /**
+   * The headline is the core overall (fluency, lexical, grammar): the number
+   * to track, because it does not rest on the pronunciation indicator. The
+   * four-criterion overall is secondary, and only shown when there IS a
+   * pronunciation figure - without one the two would be the same number.
+   * A null core (a row the backfill never reached) shows nothing, never zero
+   * and never the other number in its place.
+   */
+  const hasPronunciation = pronunciation?.band != null;
 
   return (
     <article className="result">
@@ -85,11 +94,29 @@ export default function ResultCard({
       {view ? (
         <>
           <section className="score-hero" aria-label="Overall estimate">
-            <div className="score-hero__main">
-              <p className="score-hero__label">Overall</p>
-              <p className="score-hero__band">{view.overall}</p>
-              {/* Directly beneath the number, never beside it. */}
-              <p className="estimate-note">{ESTIMATE}</p>
+            <div className="score-hero__scores">
+              {view.overallCore !== null ? (
+                <div className="score-hero__main">
+                  <p className="score-hero__label">
+                    Overall{" "}
+                    <span className="score-hero__scope">
+                      (fluency, vocabulary, grammar)
+                    </span>
+                  </p>
+                  <p className="score-hero__band">{view.overallCore}</p>
+                  {/* Directly beneath the number, never beside it. */}
+                  <p className="estimate-note">{ESTIMATE}</p>
+                </div>
+              ) : null}
+              {hasPronunciation ? (
+                <div className="score-hero__secondary">
+                  <p className="score-hero__label">With pronunciation indicator</p>
+                  <p className="score-hero__band score-hero__band--secondary">
+                    {view.overall}
+                  </p>
+                  <p className="estimate-note">{ESTIMATE}</p>
+                </div>
+              ) : null}
             </div>
             <dl className="score-hero__facts">
               <div>
