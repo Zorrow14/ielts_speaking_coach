@@ -21,13 +21,26 @@ import {
 import { partSchema, type Part } from "@/lib/schemas";
 import { APP_TIME_ZONE } from "@/lib/time";
 
+/**
+ * The core overall (fluency, lexical, grammar) leads: it is the number tracked
+ * toward a target. "overall" is the four-criterion figure, kept as a labelled
+ * secondary row and only shown when some answer in view has a pronunciation
+ * figure (see rowsFor). Null averages print as "n/a", never zero.
+ */
 const CRITERIA = [
-  { key: "overall", label: "Overall" },
+  { key: "overallCore", label: "Overall (fluency, vocabulary, grammar)" },
   { key: "fluency", label: "Fluency and Coherence" },
   { key: "lexical", label: "Lexical Resource" },
   { key: "grammar", label: "Grammatical Range" },
+  { key: "overall", label: "With pronunciation indicator" },
   { key: "pronunciation", label: "Pronunciation (indicator)" },
 ] as const;
+
+/** Drops the with-pronunciation row when none of the buckets has a figure. */
+function rowsFor(buckets: BucketAverage[]) {
+  const anyPronunciation = buckets.some((b) => b.pronunciation !== null);
+  return CRITERIA.filter((row) => row.key !== "overall" || anyPronunciation);
+}
 
 export default async function ProgressPage({
   searchParams,
@@ -176,7 +189,7 @@ function BaselineCard({
             </tr>
           </thead>
           <tbody>
-            {CRITERIA.map(({ key, label }) => {
+            {rowsFor([data.first, data.recent]).map(({ key, label }) => {
               const from = data.first[key];
               const to = data.recent[key];
               const delta = from !== null && to !== null ? to - from : null;

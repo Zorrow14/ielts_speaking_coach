@@ -178,6 +178,11 @@ export type HistorySession = {
    * session's rows have been backfilled yet.
    */
   overallCore: string | null;
+  /**
+   * Whether any marked answer in the session has a pronunciation figure. The
+   * history list shows the overall-with-pronunciation only when it does.
+   */
+  hasPronunciation: boolean;
 };
 
 /** Session list for the history page: newest first. */
@@ -195,6 +200,7 @@ export async function listSessions(
       answerCount: sql<number>`count(distinct ${answers.id})::int`,
       overall: sql<string | null>`round(avg(${feedback.overall}), 1)::text`,
       overallCore: sql<string | null>`round(avg(${feedback.overallCore}), 1)::text`,
+      hasPronunciation: sql<boolean>`coalesce(bool_or(${feedback.pronunciationEst} is not null), false)`,
     })
     .from(sessions)
     .leftJoin(
@@ -531,6 +537,8 @@ export type AttemptScores = {
   createdAt: string;
   attempt: number;
   overall: number | null;
+  /** Fluency, lexical and grammar only. Null until backfilled. */
+  overallCore: number | null;
   fluency: number | null;
   lexical: number | null;
   grammar: number | null;
@@ -553,6 +561,7 @@ export type RetryComparison = {
   /** Deltas, latest minus first. Null where either side has no band. */
   delta: {
     overall: number | null;
+    overallCore: number | null;
     fluency: number | null;
     lexical: number | null;
     grammar: number | null;
@@ -589,7 +598,7 @@ export async function getRetryComparison(
     select
       a.id, a.question, a.transcript, a.duration_sec, a.word_count,
       a.created_at, a.retry_of_answer_id,
-      f.overall, f.fluency, f.lexical, f.grammar, f.pronunciation_est,
+      f.overall, f.overall_core, f.fluency, f.lexical, f.grammar, f.pronunciation_est,
       coalesce(
         (select jsonb_agg(jsonb_build_object(
             'category', m.category,
@@ -617,6 +626,7 @@ export async function getRetryComparison(
       createdAt: new Date(r.created_at as string).toISOString(),
       attempt: index + 1,
       overall: numOrNull(r.overall),
+      overallCore: numOrNull(r.overall_core),
       fluency: numOrNull(r.fluency),
       lexical: numOrNull(r.lexical),
       grammar: numOrNull(r.grammar),
@@ -643,6 +653,7 @@ export async function getRetryComparison(
     latest,
     delta: {
       overall: diff(latest.overall, first.overall),
+      overallCore: diff(latest.overallCore, first.overallCore),
       fluency: diff(latest.fluency, first.fluency),
       lexical: diff(latest.lexical, first.lexical),
       grammar: diff(latest.grammar, first.grammar),

@@ -22,13 +22,26 @@ import {
 import { MIN_ANSWERS_FOR_CONCLUSION, focusPoints } from "@/lib/focus";
 import type { MistakeCategory } from "@/lib/schemas";
 
+/**
+ * The core overall (fluency, lexical, grammar) leads: it is the number tracked
+ * toward a target. "overall" is the four-criterion figure, kept as a labelled
+ * secondary row and only shown when some answer in view has a pronunciation
+ * figure (see rowsFor). Null averages print as "n/a", never zero.
+ */
 const CRITERIA = [
-  { key: "overall", label: "Overall" },
+  { key: "overallCore", label: "Overall (fluency, vocabulary, grammar)" },
   { key: "fluency", label: "Fluency and Coherence" },
   { key: "lexical", label: "Lexical Resource" },
   { key: "grammar", label: "Grammatical Range" },
+  { key: "overall", label: "With pronunciation indicator" },
   { key: "pronunciation", label: "Pronunciation (indicator)" },
 ] as const;
+
+/** Drops the with-pronunciation row when none of the buckets has a figure. */
+function rowsFor(buckets: BucketAverage[]) {
+  const anyPronunciation = buckets.some((b) => b.pronunciation !== null);
+  return CRITERIA.filter((row) => row.key !== "overall" || anyPronunciation);
+}
 
 const CATEGORY_LABEL: Record<MistakeCategory, string> = {
   article: "Articles",
@@ -143,7 +156,7 @@ export default async function WeeklyPage() {
               </tr>
             </thead>
             <tbody>
-              {CRITERIA.map(({ key, label }) => (
+              {rowsFor([weeks.thisWeek, weeks.lastWeek, base.first]).map(({ key, label }) => (
                 <tr key={key}>
                   <th scope="row">{label}</th>
                   <td>{format(weeks.thisWeek, key)}</td>

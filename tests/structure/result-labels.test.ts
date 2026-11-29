@@ -73,6 +73,104 @@ describe("every score on the results screen is labelled an estimate", () => {
   });
 });
 
+/**
+ * Both overall figures: the core overall (fluency, lexical, grammar) is the
+ * headline everywhere, and the four-criterion overall is secondary. Each must
+ * carry the estimate label where it is shown; the secondary one appears only
+ * when there is a pronunciation figure; and a null core is never quietly
+ * replaced by the other number.
+ */
+describe("both overall figures are labelled, and the core one leads", () => {
+  /** Every `needle` occurrence must be followed by `label` within `window` chars. */
+  function eachFollowedBy(code: string, needle: string, label: RegExp, window: number, where: string) {
+    let from = 0;
+    let found = 0;
+    for (;;) {
+      const at = code.indexOf(needle, from);
+      if (at === -1) break;
+      found += 1;
+      assert.match(
+        code.slice(at, at + window),
+        label,
+        `${where}: ${needle} is shown without the estimate label after it`,
+      );
+      from = at + needle.length;
+    }
+    assert.ok(found > 0, `${where}: ${needle} is not rendered at all`);
+  }
+
+  describe("results card", () => {
+    const main = functionBody(codeOnly(read("components", "ResultCard.tsx")), "ResultCard");
+
+    it("labels the core overall", () => {
+      eachFollowedBy(main, "{view.overallCore}", /\{ESTIMATE\}/, 250, "ResultCard");
+    });
+
+    it("labels the overall with pronunciation", () => {
+      eachFollowedBy(main, "{view.overall}", /\{ESTIMATE\}/, 250, "ResultCard");
+    });
+
+    it("leads with the core overall, in plain words", () => {
+      assert.ok(
+        main.indexOf("{view.overallCore}") < main.indexOf("{view.overall}"),
+        "the core overall must come first",
+      );
+      assert.match(main, /\(fluency, vocabulary, grammar\)/);
+      assert.match(main, /With pronunciation indicator/);
+    });
+
+    it("shows the overall with pronunciation only when there is a pronunciation figure", () => {
+      const at = main.indexOf("{view.overall}");
+      assert.match(
+        main.slice(Math.max(0, at - 400), at),
+        /\{hasPronunciation \? \(/,
+        "the overall with pronunciation must sit inside the hasPronunciation branch",
+      );
+      assert.match(main, /const hasPronunciation = pronunciation\?\.band != null;/);
+    });
+
+    it("never substitutes one overall for the other", () => {
+      assert.doesNotMatch(main, /overallCore\s*\?\?/, "a null core must show nothing, not a fallback");
+      assert.doesNotMatch(main, /\?\?\s*view\.overall\b/);
+    });
+  });
+
+  it("history list labels both figures and gates the secondary one", () => {
+    const page = codeOnly(read("app", "history", "page.tsx"));
+    eachFollowedBy(page, "{row.overallCore}", /\{ESTIMATE\}/, 400, "history");
+    eachFollowedBy(page, "{row.overall}", /\{ESTIMATE\}/, 200, "history");
+    assert.match(page, /row\.hasPronunciation \?/);
+    assert.match(page, /const ESTIMATE = "AI estimates, not official IELTS bands";/);
+  });
+
+  for (const page of [["progress", "page.tsx"], ["weekly", "page.tsx"]] as const) {
+    it(`${page[0]} tables lead with the core overall, gate the secondary row, and are labelled`, () => {
+      const code = codeOnly(read("app", ...page));
+      const criteria = code.slice(code.indexOf("const CRITERIA"), code.indexOf("] as const"));
+      assert.match(criteria, /^const CRITERIA = \[\s*\{ key: "overallCore"/, "the core overall must be the first row");
+      assert.match(criteria, /key: "overall", label: "With pronunciation indicator"/);
+      assert.match(code, /row\.key !== "overall" \|\| anyPronunciation/);
+      assert.match(code, /AI estimates, not official IELTS bands\./);
+    });
+  }
+
+  it("the main chart line is the core overall, and pronunciation keeps its own chart", () => {
+    const charts = codeOnly(read("components", "ProgressCharts.tsx"));
+    assert.match(charts, /\? point\.overallCoreMa/);
+    assert.doesNotMatch(charts, /point\.overallMa\b/, "the four-criterion overall must not be charted");
+    assert.match(charts, /label: "Overall \(fluency, vocabulary, grammar\)"/);
+    assert.match(charts, /function PronunciationChart/);
+    assert.match(charts, /AI estimates, not official IELTS bands\./);
+  });
+
+  it("the retry comparison compares the core overall", () => {
+    const compare = codeOnly(read("components", "RetryComparison.tsx"));
+    const criteria = compare.slice(compare.indexOf("const CRITERIA"), compare.indexOf("] as const"));
+    assert.match(criteria, /\["overallCore", "Overall \(fluency, vocabulary, grammar\)"\]/);
+    assert.doesNotMatch(criteria, /\["overall",/);
+  });
+});
+
 describe("pronunciation is an indicator, never a band", () => {
   const code = codeOnly(read("components", "ResultCard.tsx"));
   const pronunciation = functionBody(code, "Pronunciation");
