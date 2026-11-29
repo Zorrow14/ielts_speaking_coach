@@ -1,6 +1,6 @@
 # Multi-user design
 
-**Status: Stage 1 draft, revision 3, awaiting the owner's approval (30 Nov 2026).** Nothing in this file is built yet. Where it says "will", read "will, once approved". Two security reviews are incorporated:
+**Status: design approved by the owner on 30 Nov 2026 (items A–F approved). Stage 2 (schema and identity, `dev` only) is in progress.** Nothing in this file is built yet. Where it says "will", read "will, once approved". Two security reviews are incorporated:
 - revision 2 addressed the first review's 1 blocker and 3 high findings;
 - revision 3 addresses the second review's 1 blocker (a session revived through Auth.js's public update trigger) and its medium and low findings.
 
