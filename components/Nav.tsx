@@ -94,7 +94,7 @@ export default function Nav({ initialTheme }: { initialTheme: ThemeChoice }) {
 
   const signOut = (
     <form action={signOutAction}>
-      <button type="submit" className="nav__link nav__signout">
+      <button type="submit" className="nav__link">
         <Icon name="logout" />
         Sign out
       </button>

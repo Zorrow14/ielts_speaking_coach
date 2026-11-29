@@ -13,7 +13,7 @@ export default async function PracticePartPage({
   if (!parsed.success) notFound();
 
   return (
-    <main className="shell practice-page">
+    <main className="shell">
       <header className="practice-page__header">
         <div className="shell__header">
           <p className="eyebrow">Speaking practice</p>

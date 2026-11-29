@@ -210,7 +210,7 @@ export default function ResultCard({
         <p className="muted">This answer has no saved marking.</p>
       )}
 
-      <details className="disclosure result__transcript" open>
+      <details className="disclosure" open>
         <summary>
           <span>What you said</span>
           <span className="disclosure__meta">

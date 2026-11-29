@@ -324,7 +324,7 @@ export default function PracticeSession({ part }: { part: Part }) {
   const status = stageStatus(stage, recording);
 
   return (
-    <div className={`practice practice--${stage}`}>
+    <div className="practice">
       <header className="practice__header">
         <div className="practice__meta">
           <p className="eyebrow">

@@ -29,7 +29,7 @@ export default function ErrorReference({ reference }: { reference: string | null
 
   return (
     <p className="error-ref">
-      <span className="error-ref__label">Reference</span>
+      <span>Reference</span>
       <button
         type="button"
         className="error-ref__code"
@@ -38,7 +38,7 @@ export default function ErrorReference({ reference }: { reference: string | null
       >
         <code>{reference}</code>
       </button>
-      <span className="error-ref__status" role="status">
+      <span role="status">
         {copy === "copied"
           ? "Copied"
           : copy === "failed"
