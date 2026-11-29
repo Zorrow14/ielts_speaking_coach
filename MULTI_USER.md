@@ -240,7 +240,8 @@ Signing someone out therefore needs a place that can write cookies. The design:
 
 - **`/auth/end` is a route handler.**
   - It reads the state through the helper itself. **When the state is `ok`, it changes nothing and redirects to `/`**, so another site can't use it to sign someone out.
-  - Otherwise it calls `signOut()`, which can clear the cookie in a route handler, then redirects to `/login?error=<reason>`. It accepts only the reasons it knows and otherwise uses `ended`.
+  - **When the state is `db_unavailable`, it does not sign out**; it shows the usual error page, so a link to it during an outage can't sign anyone out.
+  - Only for `disabled` or `ended` does it call `signOut()`, which can clear the cookie in a route handler, then redirect to `/login?error=<reason>`. It accepts only the reasons it knows and otherwise uses `ended`.
   - It is on the public list, so it works whatever state the cookie is in.
   - It is **excluded from the `proxy.ts` matcher**, so the proxy can't add a refreshed session cookie to the same response. Stage 3 checks the response headers to confirm the cookie is really cleared.
 - **`proxy.ts` no longer redirects signed-in visitors away from `/login` or `/signup`.** With a cookie the proxy can't judge, that redirect and the page's redirect to `/auth/end` would bounce forever. The `/login` and `/signup` pages do that redirect themselves, using the helper, and only when the state is `ok`.
@@ -312,7 +313,8 @@ Rejected:
 - **Account deletion** is a Settings action, `deleteAccount`.
   - It is one statement: `delete from users where id = $1 and (role <> 'admin' or exists (select 1 from users where role = 'admin' and id <> $1 and disabled_at is null for update))`. Every FK that references `users` cascades, except `invites.created_by`, which is set to null.
     - The last enabled admin can't delete themselves, because the condition is in the `WHERE` clause.
-    - `for update` locks the other admin's row. If two admins delete themselves at the same moment, Postgres detects the deadlock and aborts one, so one admin always remains.
+    - `for update` locks the other admin's row. If two admins delete themselves at the same moment, either Postgres aborts one with a deadlock (SQLSTATE `40P01`), or the second waits and then finds no other admin and returns `last_admin`. Either way one admin remains.
+    - `40P01` is mapped to a classified, retryable error, never to "deleted".
   - It also deletes the `signup_tokens` rows for the account's `lower(email)`, **but only when that email is verified**. An unverified GitHub email may belong to someone else, whose pending sign-up must not be cancelled.
   - To confirm, you type the account email, compared case-insensitively.
   - It finishes with `signOut()`.
@@ -418,7 +420,7 @@ New tests, by stage:
   - a missing `sv` counts as 0;
   - an `ended` or `disabled` token stays so after `trigger: "update"`, whatever `data` is sent;
   - each session state maps to the right response;
-  - `/auth/end` changes nothing when the state is `ok`;
+  - `/auth/end` changes nothing when the state is `ok` or `db_unavailable`;
   - every `after()` body catches its own errors;
   - password hashing round-trip and parameter parsing;
   - the dummy-hash path;
