@@ -34,9 +34,9 @@ Lint, typecheck, build and tests all pass. What has been checked against live se
 - `npm run smoke -- https://ieltsspeakingcoach.vercel.app` passed all 9 checks on 29 Nov: health 200 with `schema 8/8 applied`, `/login` 200, `/` redirects to `/login`, `POST /api/question` signed out is 401 JSON, and CSP, nosniff, `X-Frame-Options: DENY` and HSTS present with no `X-Powered-By`.
 - The calibration harness has run against the real model: 36 of 36 calls succeeded, band ordering holds, run-to-run spread is 0 or 0.5.
 
-Still unverified end to end: **GitHub sign-in against the deployed app, and a full recorded answer through a browser.** Nothing has been tried on a phone. When 0007 was applied (29 Nov), production's `feedback` table had 0 rows. Until one real answer has been recorded, marked and saved in production, the core loop is unproven there. `SMOKE_TEST.md` is the checklist for doing it.
+**The core loop works in production.** On 29 Nov 2026 the owner ran the full `SMOKE_TEST.md` phone checklist against the deployed URL and reported every step passing: GitHub sign-in, a recorded and marked Part 1 session, the results screen, retry and compare, history after a reload, progress, saving a phrase, and sign-out. This is the owner's report, not something observed from the logs. Vercel keeps runtime logs for only an hour on this plan, and the device(s) used were not recorded.
 
-**Open security item:** the production `neondb_owner` password has been exposed in a chat transcript more than once (27 Nov, and again on 29 Nov in a screenshot). As of 29 Nov it had **not** been rotated: the live deployment still connected with it. Rotate it on `production` and `dev`, update `DATABASE_URL` in Vercel and `.env.local`, and redeploy.
+**Database password rotated (29 Nov 2026).** The `neondb_owner` password had been exposed in a chat transcript more than once. It was reset, `DATABASE_URL` in Vercel (Production) was updated, and production was redeployed as `dpl_85iqrRmvjEs8YZpB3UroA7oboGyZ`, after the edit. Health is 200 with the database reachable, and `.env.local` connects to `dev` (`db:check` in sync). **Never paste a connection string into a chat, an issue or a `Read-Host` label.** Use the masked prompt in `DEPLOY.md` section 4.
 
 `IELTS_Speaking_Coach_Project_Plan.md` (plan date 26 Nov 2026) is the authoritative spec. Read it before making architectural choices; update it when a decision in it changes, and keep this file in sync with what actually exists.
 
@@ -239,24 +239,23 @@ System by default; a System / Light / Dark switch (`components/ThemeToggle.tsx`)
 
 ## Current phase
 
-Phases 1 to 5, feature A, UI redesign Stages 1 and 2, and hardening round 2 are all on `main` and deployed. Production's schema matches `main`. The remaining work is verification with a real account on a real phone, not construction.
+Phases 1 to 5, feature A, UI redesign Stages 1 and 2, and hardening round 2 are all on `main` and deployed. Production's schema matches `main`, and the owner has run the full phone checklist against it. What remains is new scope (UI redesign Stages 3 and 4, features B–D, the stable-identity fix) and the switch to `ALLOWED_GITHUB_IDS`.
 
 **Verified in production (29 Nov 2026):**
 
 - All eight migrations applied: `npm run db:check` against production shows `in sync (8/8 applied)`.
-- The live build is `54305ad`, and its build log shows the schema gate checking production and passing.
+- The live build is `ab8b1ca` (docs-only on top of `54305ad`), redeployed as `dpl_85iq…` after the password rotation. Every production build since round 2 shows the schema gate checking production and passing.
+- The full `SMOKE_TEST.md` checklist passed, as reported by the owner: sign-in, a recorded and marked Part 1 session, results, retry and compare, history after a reload, progress, saving a phrase, and sign-out.
+- The rotated database password is in use (health reachable after the redeploy).
 - `npm run smoke` passes all 9 anonymous checks: health, schema counts, route protection, the 401 JSON contract and the security headers.
 - Lint, typecheck, build and 268 offline tests pass on `main`. The 22 database tests pass against `dev`.
 
 **Not verified in production:**
 
-- GitHub sign-in on the deployed URL.
-- Recording, marking and saving an answer, retry and compare, history after a reload, progress, saving a phrase, and sign-out: the whole `SMOKE_TEST.md` checklist.
-- Anything on a phone, including the live level meter on iPhone Safari.
-- Sign-in by `ALLOWED_GITHUB_IDS`. It is not set in Vercel yet, so production still uses the deprecated email list (and logs a warning on each sign-in).
-- The rotated database password (see the open security item under Status). Rotating it means updating `DATABASE_URL` in Vercel for Production, and in `.env.local` for `dev`, then redeploying.
+- Sign-in by `ALLOWED_GITHUB_IDS`. It is not set in Vercel yet, so production still uses the deprecated email list (and logs a warning on each sign-in). `DEPLOY.md` section 3a has the rollout.
+- Which devices the checklist ran on. `SMOKE_TEST.md` asks for iPhone Safari, Android Chrome and desktop; if one was skipped, the level meter on iPhone Safari is the part most worth re-checking.
 
-**What still has not been done, and matters most:** record one real answer through the deployed app on a phone. Sign in with GitHub, answer a Part 1 question, and confirm the result saves and appears in history and progress. Everything else is inference until that happens.
+**What matters next:** switch the allowlist to `ALLOWED_GITHUB_IDS`, then the stable-identity fix (see "User identity"), so that an email change on GitHub cannot strand the history that now exists in production.
 
 ### What the 27 November outage changed
 
@@ -275,7 +274,7 @@ Known limitations, recorded rather than hidden:
 - The `dev` branch's expiry was removed on 29 Nov 2026; it no longer gets deleted on 2026-12-26.
 - The Neon snapshot branches (`before-0002-0006`, `sqlcheck-phase4`, `before-0006`, `before-0007`) were deleted on 29 Nov at the owner's request. Only `production` and `dev` remain. The point-in-time restore window on this project is **6 hours** (`history_retention_seconds = 21600`), not the 7 days `DEPLOY.md` sections 6 and 7 state. Take a snapshot branch before any risky production change.
 - Two calibration fixtures still score above their labels; see `CALIBRATION_REVIEW.md`.
-- Nothing has been exercised on a real phone yet. `SMOKE_TEST.md` is the checklist for doing it.
+- The phone checklist was reported passed on 29 Nov; rerun `SMOKE_TEST.md` after any change to the practice loop.
 - The request id of a failed API call is in the JSON body and `x-request-id`, but **not shown on screen**. On a phone you find the log line by time and route. Showing a short reference in the error message would be a small component change, left for the UI branch.
 - `app/login/page.tsx` still has a comment saying `ALLOWED_EMAILS` decides who gets in. It is a comment only; it was left alone because round 2 did not touch page files.
 - Promoting a preview deployment to production does not rebuild, so it bypasses the schema gate.
