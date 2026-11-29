@@ -42,12 +42,20 @@ For every step, if it fails, write down three things:
 3. **The request id**, if you can get it (see below).
 
 **Where the request id is.** Every API error the app returns carries a
-`requestId` in its JSON body and an `x-request-id` response header. **The app
-does not show it on screen**: the practice screen shows only the message. So:
+`requestId` in its JSON body and an `x-request-id` response header. **Under the
+error message the app shows `Reference 1a2b3c4d`**: the first 8 characters of
+that id. This appears on practice errors (question loading and marking), the
+comparison, the band 7.5 example, saving a phrase, and the "Something broke"
+page, where it is the start of Next's error digest. Tap the code to copy it.
+It never contains anything you said.
 
-- **On a phone**, the message and the time are usually enough. The log search
-  below finds the line by time and route.
-- **On desktop**, open DevTools → Network, click the failed request (red,
+- **To find the log line from it**: Vercel → Logs → paste the 8 characters
+  into the search box. They match the start of the `requestId` in exactly one
+  `"event":"request"` line (or the digest in the server's error line).
+- **No reference shown?** The request never reached the server (no connection,
+  or a timeout), so there is no log line to find. The message and the time are
+  then all there is.
+- **On desktop**, the full id is also in DevTools → Network: click the failed request (red,
   `question`, `evaluate`, `vocab` or `model-answer`), and read `requestId` from
   the Response tab or `x-request-id` from the Headers tab.
 - **To get it from a phone**, connect the phone to a computer:
@@ -173,7 +181,7 @@ One line per failure is enough:
 
 ```
 step 2, iPhone Safari, 14:07 MYT, "That did not go through - Marking failed.",
-request id (if any), Try again recovered: no
+Reference 1a2b3c4d (if shown), Try again recovered: no
 ```
 
 Then the matching Vercel log line's `status`, `errorKind` and `detail`.

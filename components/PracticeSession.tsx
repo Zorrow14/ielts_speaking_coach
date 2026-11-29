@@ -28,6 +28,8 @@ import PrepRing from "./PrepRing";
 import Recorder, { type Recording } from "./Recorder";
 import ResultCard from "./ResultCard";
 import RetryComparison from "./RetryComparison";
+import ErrorReference from "./ErrorReference";
+import { referenceFrom } from "@/lib/error-reference";
 import { PART2_PREP_MS, PART2_SOFT_LIMIT_MS } from "@/lib/audio";
 import type { ResultView } from "@/lib/result-view";
 import type { Part, QuestionResponse } from "@/lib/schemas";
@@ -76,6 +78,8 @@ export default function PracticeSession({ part }: { part: Part }) {
   const [answered, setAnswered] = useState<MarkedAnswer[]>([]);
   const [latest, setLatest] = useState<MarkedAnswer | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /** Short request-id reference for an API failure; null otherwise. */
+  const [errorRef, setErrorRef] = useState<string | null>(null);
   const [usage, setUsage] = useState<{ used: number; cap: number } | null>(null);
   const [prepMsLeft, setPrepMsLeft] = useState(PART2_PREP_MS);
   const [pending, setPending] = useState<Pending | null>(null);
@@ -102,6 +106,7 @@ export default function PracticeSession({ part }: { part: Part }) {
   const loadQuestion = useCallback(async () => {
     setStage("loading");
     setError(null);
+    setErrorRef(null);
     try {
       const response = await fetch("/api/question", {
         method: "POST",
@@ -116,6 +121,7 @@ export default function PracticeSession({ part }: { part: Part }) {
       const data = await response.json();
       if (!response.ok) {
         setError(data.error ?? "Could not load a question.");
+        setErrorRef(referenceFrom(data, response.headers.get("x-request-id")));
         setStage("ready");
         return;
       }
@@ -129,6 +135,7 @@ export default function PracticeSession({ part }: { part: Part }) {
       }
     } catch {
       setError("Could not reach the server. Check your connection.");
+      setErrorRef(null);
       setStage("ready");
     }
   }, [part]);
@@ -173,6 +180,7 @@ export default function PracticeSession({ part }: { part: Part }) {
       setPending({ ...job, attempts: job.attempts + 1 });
       setStage("uploading");
       setError(null);
+      setErrorRef(null);
 
       const form = new FormData();
       // Sent as multipart, not base64 JSON: smaller and streamable.
@@ -200,6 +208,7 @@ export default function PracticeSession({ part }: { part: Part }) {
 
         if (!response.ok) {
           setError(data.error ?? "Marking failed.");
+          setErrorRef(referenceFrom(data, response.headers.get("x-request-id")));
           // The recording stays in `pending`, so Try again re-sends it.
           setStage("failed");
           return;
@@ -234,6 +243,7 @@ export default function PracticeSession({ part }: { part: Part }) {
         const timedOut =
           cause instanceof Error &&
           (cause.name === "TimeoutError" || cause.name === "AbortError");
+        setErrorRef(null);
         setError(
           timedOut
             ? "That took too long and was stopped. Your recording is still here - press Try again."
@@ -268,6 +278,7 @@ export default function PracticeSession({ part }: { part: Part }) {
   const discard = useCallback(() => {
     setPending(null);
     setError(null);
+    setErrorRef(null);
     setStage("ready");
   }, []);
 
@@ -298,6 +309,7 @@ export default function PracticeSession({ part }: { part: Part }) {
     setComparisonFor(null);
     setLatest(null);
     setError(null);
+    setErrorRef(null);
     setPending(null);
     if (part === 2) {
       setPrepMsLeft(PART2_PREP_MS);
@@ -354,9 +366,10 @@ export default function PracticeSession({ part }: { part: Part }) {
       ) : null}
 
       {error ? (
-        <p className="alert" role="alert">
-          {error}
-        </p>
+        <div className="alert" role="alert">
+          <p>{error}</p>
+          <ErrorReference reference={errorRef} />
+        </div>
       ) : null}
 
       {stage === "loading" ? (

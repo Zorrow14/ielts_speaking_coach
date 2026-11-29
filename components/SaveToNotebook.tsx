@@ -12,6 +12,8 @@
  */
 import { useState } from "react";
 import Icon from "./Icon";
+import ErrorReference from "./ErrorReference";
+import { referenceFrom } from "@/lib/error-reference";
 
 type Stage = "idle" | "editing" | "saving" | "saved" | "error";
 
@@ -30,6 +32,8 @@ export default function SaveToNotebook({
 }) {
   const [stage, setStage] = useState<Stage>("idle");
   const [message, setMessage] = useState("");
+  /** Short request-id reference for a failed save; null otherwise. */
+  const [reference, setReference] = useState<string | null>(null);
   const [fields, setFields] = useState({
     phrase,
     meaning: meaning ?? "",
@@ -52,12 +56,14 @@ export default function SaveToNotebook({
       const data = await response.json();
       if (!response.ok) {
         setMessage(data.error ?? "Could not save that phrase.");
+        setReference(referenceFrom(data, response.headers.get("x-request-id")));
         setStage("error");
         return;
       }
       setStage("saved");
     } catch {
       setMessage("Could not reach the server. Check your connection.");
+      setReference(null);
       setStage("error");
     }
   }
@@ -87,9 +93,10 @@ export default function SaveToNotebook({
   return (
     <div className="save-phrase">
       {stage === "error" ? (
-        <p className="alert" role="alert">
-          {message}
-        </p>
+        <div className="alert" role="alert">
+          <p>{message}</p>
+          <ErrorReference reference={reference} />
+        </div>
       ) : null}
 
       <div className="field">

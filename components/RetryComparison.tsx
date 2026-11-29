@@ -13,6 +13,8 @@
  */
 import { useEffect, useState } from "react";
 import Icon, { type IconName } from "./Icon";
+import ErrorReference from "./ErrorReference";
+import { referenceFrom } from "@/lib/error-reference";
 
 type Mistake = {
   category: string;
@@ -134,6 +136,7 @@ export default function RetryComparison({ answerId }: { answerId: string }) {
     id: string;
     data: Comparison | null;
     error: string | null;
+    reference?: string | null;
   } | null>(null);
 
   useEffect(() => {
@@ -150,6 +153,7 @@ export default function RetryComparison({ answerId }: { answerId: string }) {
                 id: answerId,
                 data: null,
                 error: body.error ?? "Could not load the comparison.",
+                reference: referenceFrom(body, response.headers.get("x-request-id")),
               },
         );
       })
@@ -174,9 +178,10 @@ export default function RetryComparison({ answerId }: { answerId: string }) {
 
   if (error) {
     return (
-      <p className="alert" role="alert">
-        {error}
-      </p>
+      <div className="alert" role="alert">
+        <p>{error}</p>
+        <ErrorReference reference={current?.reference ?? null} />
+      </div>
     );
   }
   if (!data) return <p role="status">Comparing your two attempts...</p>;
