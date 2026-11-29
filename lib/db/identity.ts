@@ -126,7 +126,10 @@ export type CreateUserError =
  * and a failed insert rolls the redemption back. There is deliberately no
  * ON CONFLICT DO NOTHING anywhere in the chain - any conflict aborts it all.
  *
- * `providerAccountId: "self"` uses the new users.id (the credentials case).
+ * `providerAccountId: "self"` uses the new users.id, and is required for
+ * credentials and invalid for any other provider. `email_verified_at` is never
+ * set for GitHub, whatever the caller passes. An empty email throws before
+ * the query.
  */
 export async function createUserWithAccount(input: {
   provider: Provider;
@@ -136,6 +139,15 @@ export async function createUserWithAccount(input: {
   inviteId: string;
   passwordHash: string | null;
 }): Promise<{ userId: string } | { error: CreateUserError }> {
+  // Checked before any statement, so a bad call can never touch an invite.
+  if (input.email.trim() === "") throw new Error("An email is required.");
+  if (input.providerAccountId === "self" && input.provider !== "credentials") {
+    throw new Error('"self" is only valid for the credentials provider.');
+  }
+  if (input.provider === "credentials" && input.providerAccountId !== "self") {
+    throw new Error('Credentials accounts must use providerAccountId "self".');
+  }
+
   const db = getDb();
   let rows: Row[];
   try {
@@ -150,8 +162,9 @@ export async function createUserWithAccount(input: {
       ),
       u as (
         insert into users (email, email_verified_at, password_hash, invite_id)
-        select ${input.email.toLowerCase()}::text,
-               case when ${input.emailVerified}::boolean then now() end,
+        select ${input.email.trim().toLowerCase()}::text,
+               case when ${input.emailVerified}::boolean
+                         and ${input.provider}::text <> 'github' then now() end,
                ${input.passwordHash}::text,
                inv.id
         from inv

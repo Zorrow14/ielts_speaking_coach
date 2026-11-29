@@ -10,7 +10,6 @@ import { randomUUID } from "node:crypto";
 import { inArray, sql } from "drizzle-orm";
 import { getDb } from "../../lib/db";
 import { invites, users } from "../../lib/db/schema";
-import { createInvite } from "../../lib/db/invites";
 import { saveEvaluation } from "../../lib/db/queries";
 import { createSession } from "../../lib/db/queries";
 import type { Evaluation } from "../../lib/schemas";
@@ -53,7 +52,7 @@ export function createTracker() {
       return row.id;
     },
 
-    /** An invite with a random code hash, created by `adminId` or by nobody. */
+    /** An invite with a random code hash, made by a private non-admin inviter. */
     async invite(
       opts: { maxUses?: number; expiresInMs?: number; label?: string | null } = {},
     ): Promise<{ id: string; codeHash: string }> {
@@ -65,12 +64,18 @@ export function createTracker() {
           .returning({ id: users.id });
         inviterId = row.id;
       }
-      const { id } = await createInvite(inviterId, {
-        codeHash,
-        maxUses: opts.maxUses ?? 1,
-        expiresAt: new Date(Date.now() + (opts.expiresInMs ?? 3_600_000)),
-        label: opts.label ?? null,
-      });
+      // Direct insert, not createInvite: that needs an enabled admin, and a
+      // fixture admin would be seen by the last-admin tests in other files,
+      // which run in parallel. Admin-gated behaviour is tested in
+      // account-admin.test.ts, which owns every admin on the branch.
+      const expiresAt = new Date(Date.now() + (opts.expiresInMs ?? 3_600_000));
+      const result = await getDb().execute(sql`
+        insert into invites (code_hash, created_by, label, max_uses, expires_at)
+        values (${codeHash}, ${inviterId}::uuid, ${opts.label ?? null}::text,
+                ${opts.maxUses ?? 1}::int, ${expiresAt.toISOString()}::timestamptz)
+        returning id
+      `);
+      const id = String((result.rows[0] as { id: string }).id);
       inviteIds.push(id);
       return { id, codeHash };
     },

@@ -1,6 +1,11 @@
 /**
  * Account deletion (the last-admin guard, cascade coverage) and
- * setUserDisabled. Skips without DATABASE_URL; disposable branch only.
+ * setUserDisabled and the admin-gated invite functions. Skips without
+ * DATABASE_URL; disposable branch only.
+ *
+ * Every test that needs an ENABLED ADMIN lives in this file, because tests in
+ * one file run in sequence while files run in parallel: an admin made in
+ * another file would change what the last-admin guard answers here.
  */
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
@@ -12,6 +17,7 @@ import { getDb } from "../../lib/db";
 import * as schema from "../../lib/db/schema";
 import { deleteAccount, AccountDeleteContention } from "../../lib/db/account";
 import { setUserDisabled } from "../../lib/db/admin";
+import { clearInviteLabel, createInvite, listInvites, revokeInvite } from "../../lib/db/invites";
 import { loadSessionUser } from "../../lib/db/identity";
 import { createResetToken, createSignupToken } from "../../lib/db/tokens";
 import { addVocab } from "../../lib/db/vocab";
@@ -37,6 +43,27 @@ async function foreignAdmins(): Promise<number> {
       and id <> all(${list})
   `);
   return Number((r.rows[0] as { n: number }).n);
+}
+
+/**
+ * The last-admin tests cannot be staged while an enabled admin exists that the
+ * tests did not create (for example from a link-owner-account --apply
+ * rehearsal). That must be loud: a silent skip would let the coverage vanish.
+ * ALLOW_FOREIGN_ADMINS=1 opts out explicitly, and then the skip says why.
+ * Returns true when the test was skipped.
+ */
+async function refuseForeignAdmins(ctx: { skip: (reason: string) => void }): Promise<boolean> {
+  const foreign = await foreignAdmins();
+  if (foreign === 0) return false;
+  if (process.env.ALLOW_FOREIGN_ADMINS === "1") {
+    ctx.skip(`ALLOW_FOREIGN_ADMINS=1: ${foreign} enabled admin(s) on this branch were not created by the tests`);
+    return true;
+  }
+  assert.fail(
+    `${foreign} enabled admin(s) exist on this database that these tests did not create ` +
+      "(for example from a link-owner-account --apply rehearsal), so the last-admin guard " +
+      "cannot be tested. Demote or remove them, or set ALLOW_FOREIGN_ADMINS=1 to skip these tests knowingly.",
+  );
 }
 
 const exists = async (id: string) =>
@@ -72,10 +99,7 @@ describe("deleteAccount", { skip }, () => {
   });
 
   it("the last enabled admin cannot delete themselves; a second admin changes that", async (ctx) => {
-    if ((await foreignAdmins()) > 0) {
-      ctx.skip("the dev branch has another enabled admin, so 'last admin' cannot be staged");
-      return;
-    }
+    if (await refuseForeignAdmins(ctx)) return;
     const a1 = await t.user({ label: "admin1", role: "admin" });
     assert.equal(await deleteAccount(a1), "last_admin");
     assert.ok(await exists(a1), "the row is still there");
@@ -87,22 +111,16 @@ describe("deleteAccount", { skip }, () => {
   });
 
   it("a disabled admin does not count as another admin", async (ctx) => {
-    if ((await foreignAdmins()) > 0) {
-      ctx.skip("the dev branch has another enabled admin");
-      return;
-    }
+    if (await refuseForeignAdmins(ctx)) return;
     const a1 = await t.user({ label: "admin-a", role: "admin" });
     const a2 = await t.user({ label: "admin-b", role: "admin" });
-    assert.equal(await setUserDisabled(a1, a2, true), true);
+    await getDb().execute(sql`update users set disabled_at = now() where id = ${a2}`);
     assert.equal(await deleteAccount(a1), "last_admin");
     assert.ok(await exists(a1));
   });
 
   it("two admins deleting themselves at once never leave zero admins", async (ctx) => {
-    if ((await foreignAdmins()) > 0) {
-      ctx.skip("the dev branch has another enabled admin");
-      return;
-    }
+    if (await refuseForeignAdmins(ctx)) return;
     const a1 = await t.user({ label: "race-a", role: "admin" });
     const a2 = await t.user({ label: "race-b", role: "admin" });
     const settled = await Promise.allSettled([deleteAccount(a1), deleteAccount(a2)]);
@@ -153,17 +171,14 @@ describe("deleteAccount", { skip }, () => {
     );
 
     const maker = await t.user({ label: "maker" });
-    const own = await (async () => {
-      const { createInvite } = await import("../../lib/db/invites");
-      const made = await createInvite(maker, {
-        codeHash: `test-${randomUUID()}`,
-        maxUses: 1,
-        expiresAt: new Date(Date.now() + 3_600_000),
-        label: null,
-      });
-      t.inviteIds.push(made.id);
-      return made.id;
-    })();
+    const own = (
+      (await getDb().execute(sql`
+        insert into invites (code_hash, created_by, max_uses, expires_at)
+        values (${`test-${randomUUID()}`}, ${maker}::uuid, 1, now() + interval '1 hour')
+        returning id
+      `)).rows[0] as { id: string }
+    ).id;
+    t.inviteIds.push(own);
     assert.equal(await deleteAccount(maker), "deleted");
     const row = await getDb().execute(sql`select created_by from invites where id = ${own}`);
     assert.deepEqual(row.rows[0], { created_by: null }, "the invite outlives its creator");
@@ -246,7 +261,77 @@ describe("setUserDisabled", { skip }, () => {
     assert.equal(await setUserDisabled(admin, randomUUID(), true), false);
 
     const other = await t.user({ label: "adm3", role: "admin" });
-    await setUserDisabled(admin, other, true);
+    await getDb().execute(sql`update users set disabled_at = now() where id = ${other}`);
     assert.equal(await setUserDisabled(other, target, true), false, "a disabled admin cannot act");
+  });
+});
+
+describe("setUserDisabled and admin targets", { skip }, () => {
+  it("an admin can never disable another admin, whichever way round", async () => {
+    const a1 = await t.user({ label: "peer-a", role: "admin" });
+    const a2 = await t.user({ label: "peer-b", role: "admin" });
+    assert.equal(await setUserDisabled(a1, a2, true), false);
+    assert.equal(await setUserDisabled(a2, a1, true), false);
+    for (const id of [a1, a2]) {
+      const u = await loadSessionUser(id);
+      assert.equal(u?.disabledAt, null);
+      assert.equal(u?.sessionVersion, 0, "nothing was bumped either");
+    }
+  });
+});
+
+describe("admin-gated invites", { skip }, () => {
+  const spec = () => ({
+    codeHash: `test-${randomUUID()}`,
+    maxUses: 2,
+    expiresAt: new Date(Date.now() + 3_600_000),
+    label: "for a friend" as string | null,
+  });
+
+  it("an enabled admin can create, list, clear a label and revoke", async () => {
+    const admin = await t.user({ label: "inv-admin", role: "admin" });
+    const made = await createInvite(admin, spec());
+    assert.ok(made);
+    t.inviteIds.push(made.id);
+
+    const rows = await listInvites(admin);
+    const mine = rows.find((r) => r.id === made.id);
+    assert.ok(mine);
+    assert.equal(mine.status, "active");
+    assert.equal(mine.label, "for a friend");
+    assert.ok(!JSON.stringify(rows).includes("test-"), "no code hash is ever listed");
+
+    assert.equal(await clearInviteLabel(admin, made.id), true);
+    assert.equal((await listInvites(admin)).find((r) => r.id === made.id)?.label, null);
+    assert.equal(await clearInviteLabel(admin, randomUUID()), false);
+
+    assert.equal(await revokeInvite(admin, made.id), true);
+    assert.equal((await listInvites(admin)).find((r) => r.id === made.id)?.status, "revoked");
+    assert.equal(await revokeInvite(admin, randomUUID()), false);
+  });
+
+  it("a non-admin and a disabled admin are refused by every function, writing nothing", async () => {
+    const admin = await t.user({ label: "inv-real", role: "admin" });
+    const plain = await t.user({ label: "inv-plain" });
+    const disabled = await t.user({ label: "inv-off", role: "admin" });
+    await getDb().execute(sql`update users set disabled_at = now() where id = ${disabled}`);
+
+    const made = await createInvite(admin, spec());
+    assert.ok(made);
+    t.inviteIds.push(made.id);
+
+    for (const actor of [plain, disabled, randomUUID()]) {
+      const s = spec();
+      assert.equal(await createInvite(actor, s), null, "create refused");
+      const stored = await getDb().execute(sql`select count(*)::int n from invites where code_hash = ${s.codeHash}`);
+      assert.equal((stored.rows[0] as { n: number }).n, 0, "and nothing inserted");
+
+      assert.deepEqual(await listInvites(actor), [], "list refused");
+      assert.equal(await revokeInvite(actor, made.id), false, "revoke refused");
+      assert.equal(await clearInviteLabel(actor, made.id), false, "clear refused");
+    }
+    const after = (await listInvites(admin)).find((r) => r.id === made.id);
+    assert.equal(after?.status, "active");
+    assert.equal(after?.label, "for a friend");
   });
 });

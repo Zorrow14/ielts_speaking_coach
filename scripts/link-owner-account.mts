@@ -23,6 +23,9 @@
 import { parseArgs } from "node:util";
 import { neon } from "@neondatabase/serverless";
 
+// loadEnvFile never overwrites a variable that is already set, so a
+// DATABASE_URL exported in the shell wins over .env.local (checked with a
+// scratch script). The endpoint printed below shows which one was used.
 try {
   process.loadEnvFile(".env.local");
 } catch {
@@ -154,16 +157,28 @@ try {
     throw new Done();
   }
 
-  // One statement, so the link and the promotion succeed or fail together.
-  // The existing-row case is a no-op rather than an error (idempotent).
+  // One statement. The insert is targeted at the (provider, account id)
+  // key only: an identical existing row is a no-op (idempotent), but a clash
+  // on (user, provider) - this user already has another GitHub - aborts the
+  // whole statement. The promotion happens only if the link exists for THIS
+  // user, whether inserted now or already present.
   await sql`
     with link as (
       insert into accounts (user_id, provider, provider_account_id)
       values (${user.id}::uuid, 'github', ${githubId})
-      on conflict do nothing
-      returning id
+      on conflict (provider, provider_account_id) do nothing
+      returning user_id
     )
-    update users set role = 'admin' where id = ${user.id}::uuid
+    update users set role = 'admin'
+    where id = ${user.id}::uuid
+      and (
+        exists (select 1 from link)
+        or exists (
+          select 1 from accounts
+          where provider = 'github' and provider_account_id = ${githubId}
+            and user_id = ${user.id}::uuid
+        )
+      )
   `;
 
   const [after] = await sql`
