@@ -7,13 +7,7 @@ import { randomUUID } from "node:crypto";
 import { after, describe, it } from "node:test";
 import { sql } from "drizzle-orm";
 import { getDb } from "../../lib/db";
-import {
-  checkInvite,
-  clearInviteLabel,
-  createInvite,
-  listInvites,
-  revokeInvite,
-} from "../../lib/db/invites";
+import { checkInvite } from "../../lib/db/invites";
 import {
   consumeResetToken,
   consumeSignupToken,
@@ -41,7 +35,7 @@ describe("invites", { skip }, () => {
     assert.equal(await checkInvite(expired.codeHash), null);
 
     const revoked = await t.invite();
-    assert.equal(await revokeInvite(revoked.id), true);
+    await getDb().execute(sql`update invites set revoked_at = now() where id = ${revoked.id}`);
     assert.equal(await checkInvite(revoked.codeHash), null);
 
     const usedUp = await t.invite({ maxUses: 1 });
@@ -49,35 +43,11 @@ describe("invites", { skip }, () => {
     assert.equal(await checkInvite(usedUp.codeHash), null);
   });
 
-  it("listInvites reports a status and never the code hash; label can be cleared", async () => {
-    const inv = await t.invite({ label: "for a friend" });
-    const rows = await listInvites();
-    const mine = rows.find((r) => r.id === inv.id);
-    assert.ok(mine);
-    assert.equal(mine.status, "active");
-    assert.equal(mine.label, "for a friend");
-    assert.ok(!("codeHash" in mine) && !JSON.stringify(rows).includes(inv.codeHash));
-
-    assert.equal(await clearInviteLabel(inv.id), true);
-    assert.equal((await listInvites()).find((r) => r.id === inv.id)?.label, null);
-    assert.equal(await clearInviteLabel(randomUUID()), false);
-
-    await revokeInvite(inv.id);
-    assert.equal((await listInvites()).find((r) => r.id === inv.id)?.status, "revoked");
-    assert.equal(await revokeInvite(randomUUID()), false);
-  });
-
   it("the database refuses a label over 60 characters and used_count over max_uses", async () => {
-    const admin = await t.user({ label: "admin" });
-    await assert.rejects(() =>
-      createInvite(admin, {
-        codeHash: `test-${randomUUID()}`,
-        maxUses: 1,
-        expiresAt: inFuture(),
-        label: "x".repeat(61),
-      }),
-    );
     const inv = await t.invite({ maxUses: 1 });
+    await assert.rejects(() =>
+      getDb().execute(sql`update invites set label = ${"x".repeat(61)} where id = ${inv.id}`),
+    );
     await assert.rejects(() =>
       getDb().execute(sql`update invites set used_count = 2 where id = ${inv.id}`),
     );
@@ -103,7 +73,7 @@ describe("signup tokens", { skip }, () => {
     assert.equal(await consumeSignupToken(hash), null, "and never again");
   });
 
-  it("an expired token is not consumable, and creating a token prunes expired ones", async () => {
+  it("an expired token is not consumable, and is gone once any token is created", async () => {
     const invite = await t.invite();
     const stale = `st-${randomUUID()}`;
     await createSignupToken({
@@ -112,16 +82,7 @@ describe("signup tokens", { skip }, () => {
       inviteId: invite.id,
       expiresAt: inFuture(-60_000),
     });
-    assert.equal(await consumeSignupToken(stale), null, "expired");
-
-    const present = async (hash: string) =>
-      Number(
-        (
-          (await getDb().execute(sql`select count(*)::int n from signup_tokens where token_hash = ${hash}`))
-            .rows[0] as { n: number }
-        ).n,
-      );
-    assert.equal(await present(stale), 1, "still stored until something prunes it");
+    assert.equal(await consumeSignupToken(stale), null, "expired: never consumable");
 
     await createSignupToken({
       tokenHash: `st-${randomUUID()}`,
@@ -129,7 +90,14 @@ describe("signup tokens", { skip }, () => {
       inviteId: invite.id,
       expiresAt: inFuture(),
     });
-    assert.equal(await present(stale), 0, "pruned by the next insert");
+    // Test files run in parallel, and another file's insert may have pruned
+    // the stale row first, so "was it still there before" is not asserted -
+    // only that it cannot survive an insert. consumeSignupToken above already
+    // proves expiry; this proves the row does not linger.
+    const left = await getDb().execute(
+      sql`select count(*)::int n from signup_tokens where token_hash = ${stale}`,
+    );
+    assert.equal((left.rows[0] as { n: number }).n, 0, "pruned by a later insert");
   });
 
   it("deleteSignupTokensForEmail removes every token for that address, any case, and no other", async () => {

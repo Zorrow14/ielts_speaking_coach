@@ -314,3 +314,54 @@ describe("identity resolves by account, not by email", { skip }, () => {
     assert.deepEqual(await listAccounts(b), [], "B has no accounts of A's");
   });
 });
+
+describe("createUserWithAccount input rules", { skip }, () => {
+  const base = (inviteId: string) => ({
+    provider: "github" as const,
+    providerAccountId: `gh-${randomUUID()}`,
+    email: `rules-${randomUUID()}@example.test`,
+    emailVerified: false,
+    inviteId,
+    passwordHash: null,
+  });
+
+  it("never sets email_verified_at for GitHub, even when the caller says verified", async () => {
+    const invite = await t.invite();
+    const userId = await signUp(invite.id, { emailVerified: true });
+    const r = await getDb().execute(sql`select email_verified_at from users where id = ${userId}`);
+    assert.equal((r.rows[0] as { email_verified_at: unknown }).email_verified_at, null);
+  });
+
+  it('"self" is credentials-only, and credentials must use "self"', async () => {
+    const invite = await t.invite();
+    await assert.rejects(() => createUserWithAccount({ ...base(invite.id), providerAccountId: "self" }));
+    await assert.rejects(() =>
+      createUserWithAccount({ ...base(invite.id), provider: "google", providerAccountId: "self", emailVerified: true }),
+    );
+    await assert.rejects(() =>
+      createUserWithAccount({
+        ...base(invite.id),
+        provider: "credentials",
+        providerAccountId: "someone-elses-id",
+        emailVerified: true,
+        passwordHash: "scrypt$x",
+      }),
+    );
+    assert.equal(await usedCount(invite.id), 0, "a rejected call never touches the invite");
+  });
+
+  it("an empty or whitespace email is rejected before any query", async () => {
+    const invite = await t.invite();
+    for (const email of ["", "   ", "\t\n"]) {
+      await assert.rejects(() => createUserWithAccount({ ...base(invite.id), email }));
+    }
+    assert.equal(await usedCount(invite.id), 0);
+  });
+
+  it("the stored email is trimmed and lower-cased", async () => {
+    const invite = await t.invite();
+    const raw = `  Mixed-${randomUUID()}@Example.TEST `;
+    const userId = await signUp(invite.id, { email: raw });
+    assert.equal((await loadSessionUser(userId))?.email, raw.trim().toLowerCase());
+  });
+});

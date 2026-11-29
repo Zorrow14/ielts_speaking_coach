@@ -9,8 +9,9 @@ import { getDb } from "./index";
 /**
  * Disables or enables a user and bumps session_version, so re-enabling does
  * not revive old sessions. Refuses the acting admin (`id <> adminId` is in the
- * WHERE clause) and refuses unless the actor is an enabled admin. False when
- * nothing matched.
+ * WHERE clause), refuses any admin as the target (so two admins can never
+ * disable each other), and refuses unless the actor is an enabled admin.
+ * False when nothing matched.
  */
 export async function setUserDisabled(
   adminId: string,
@@ -24,6 +25,7 @@ export async function setUserDisabled(
         session_version = session_version + 1
     where id = ${targetUserId}
       and id <> ${adminId}
+      and role <> 'admin'
       and exists (
         select 1 from users a
         where a.id = ${adminId} and a.role = 'admin' and a.disabled_at is null
