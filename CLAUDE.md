@@ -15,6 +15,14 @@ Phases 1 to 5 are code-complete and committed on `main`, pushed to https://githu
 - Phase 5: an atomic daily cap, a per-minute burst cap, Gemini timeouts and classified failures, idempotent evaluation, structured request logging, security headers, error boundaries, and `DEPLOY.md`.
 - Post-incident hardening (28 Nov): `lib/db-guard.ts` so a database failure is a classified 503 rather than a bare 500, `npm run db:check`, and a `/api/health` that reports schema drift.
 - Feature A (retry a question and compare) and the UI redesign (Stages 1 and 2), both on `main`.
+- UI follow-up (29 Nov, branch `ui-followup`, **not merged**). Its contents:
+  - The core overall leads every screen, with the with-pronunciation figure secondary.
+  - A copyable error reference under API errors.
+  - Zero orphan class names, enforced by a test.
+  - Contrast and form-label tests.
+  - `UI_CHECKLIST.md`.
+
+  431 offline tests.
 - Hardening round 2 (29 Nov, **merged to `main` and deployed**, commit `54305ad`):
   - `SMOKE_TEST.md` and `npm run smoke -- <url>`.
   - A predeploy gate that fails a production build whose database is behind.
@@ -232,14 +240,45 @@ System by default; a System / Light / Dark switch (`components/ThemeToggle.tsx`)
 - **Preparation ring** (`components/PrepRing.tsx`) is drawn from the countdown PracticeSession already keeps from `Date.now()`, never its own CSS animation, so the ring and the number cannot disagree.
 - **The recording dock** is sticky above the bottom bar on phones and becomes a compact bar while recording, so the Part 2 cue card stays readable.
 - **Results** (`components/ResultCard.tsx`) stays hook-free because the history pages render it on the server; evidence expands with native `<details>` (the `.disclosure` primitive). Every score - overall, each band, the pronunciation indicator - carries the full "AI estimate, not an official IELTS band" label, and Pronunciation is its own dashed box with a confidence badge and **no band bar**. The same test enforces both.
+- **Two overall figures, one headline** (`ui-followup`):
+  - **The headline everywhere is the core overall**: fluency, lexical and grammar, labelled "Overall (fluency, vocabulary, grammar)". This applies to the result hero, the history list, the progress chart line and 5-answer moving average, Baseline vs now, the weekly table and the retry comparison.
+  - **The four-criterion overall is secondary.** It is labelled "With pronunciation indicator", set smaller, and shown only when there is a pronunciation figure.
+  - **It is never charted, and never in the retry comparison.** Either would bring pronunciation back into a view that deliberately leaves it out.
+  - **A null core shows nothing**: never zero, never the other number in its place.
+  - `tests/structure/result-labels.test.ts` fails if either figure appears without the estimate label.
+- **Error references** (`components/ErrorReference.tsx`, `lib/error-reference.ts`):
+  - **What's shown:** under an API error, "Reference" plus the first 8 characters of the request id (from the body, else `x-request-id`), as a button that copies it.
+  - **Where:** practice, the comparison, the model answer and saving a phrase. `app/error.tsx` uses the digest instead.
+  - **Opaque ids only:** the formatter accepts nothing but a server-generated id, so no user content can appear. `SMOKE_TEST.md` explains how to find the log line from it.
 - **Runtime custom properties** set from TSX or JS (`--offset`, `--level`, `--progress`, `--at`, `--fill`, `--i`) are declared with a default on the element that uses them. An inline style on that element still wins, and the design-token test can then tell a deliberate runtime value from a typo.
 - **Screen readers**: one `role="status"` chip announces each stage (Ready, Recording, Uploading, Marking, Marked); the preparation countdown speaks at 60/45/30/15/5 seconds rather than every second.
 
 **Fonts**: Source Serif 4 (titles and question text, one static 600 weight), Geist (body), Geist Mono (clocks and bands, tabular figures). Self-hosted by `next/font` at build time, so `font-src 'self'` is enough.
 
+**Guards that run in `npm run test`**:
+- `class-names.test.ts`: every `className` in TSX has a rule. Dynamic prefixes must be listed.
+- `contrast.test.ts`: 88 token pairings, WCAG AA, computed from `tokens.css`.
+- `form-labels.test.ts`: every control is labelled.
+- `design-tokens.test.ts`
+- `result-labels.test.ts`
+
+**Redesign stages: what has evidence** (29 Nov 2026). Mark a stage done only when this list says so.
+
+| Stage | Built | Evidence |
+|---|---|---|
+| 1. Foundations (tokens, primitives, shell, login, home) | Yes | Claude measured static previews from the real compiled CSS at 360/390/768/1280px in both themes, with zero horizontal overflow, plus sidebar stickiness and clipping. Lighthouse `/login` 100/100/100 mobile and desktop, no regression against `8928409`. |
+| 2. Practice loop | Yes | The real `ResultCard` was rendered and screenshotted at those widths. The owner reported the full phone checklist passing in production; devices not recorded. **The level meter on a real iPhone is not confirmed by name.** |
+| 3. The rest (history, progress, mistakes, vocab, weekly, error and not-found, loading states) | **Partly** | Built: the Mistakes and Vocabulary filter panels (Stage 1 follow-up), the score display on history, progress and weekly (`ui-followup`), and the `app/error.tsx` reference. These pages use the Stage 1 primitives but were never redesigned as a stage and never screenshotted signed in. **Not done.** |
+| 4. Polish | **Partly** | Measured: contrast (test), form labels (test), `/login` Lighthouse and bundle size, tap targets read from the CSS (one shortfall, below), and reduced motion at the CSS level (the duration tokens collapse to 0). Not done: keyboard-only use, focus visibility, screen-reader announcements, signed-in Lighthouse, and the width/theme matrix on signed-in pages. All are in `UI_CHECKLIST.md`, which needs a signed-in human. **Not done.** |
+
 ## Current phase
 
-Phases 1 to 5, feature A, UI redesign Stages 1 and 2, and hardening round 2 are all on `main` and deployed. Production's schema matches `main`, and the owner has run the full phone checklist against it. What remains is new scope (UI redesign Stages 3 and 4, features B–D, the stable-identity fix) and the switch to `ALLOWED_GITHUB_IDS`.
+Phases 1 to 5, feature A, UI redesign Stages 1 and 2, and hardening round 2 are all on `main` and deployed. Production's schema matches `main`, and the owner has run the full phone checklist against it. `ui-followup` (two overall figures, error references, orphan classes, static accessibility checks) is finished but **not merged**. What remains:
+- `UI_CHECKLIST.md`, by hand.
+- Stages 3 and 4 as far as that checklist leaves them open (see "Redesign stages").
+- Features B–D.
+- The stable-identity fix.
+- The switch to `ALLOWED_GITHUB_IDS`.
 
 **Verified in production (29 Nov 2026):**
 
@@ -275,7 +314,9 @@ Known limitations, recorded rather than hidden:
 - The Neon snapshot branches (`before-0002-0006`, `sqlcheck-phase4`, `before-0006`, `before-0007`) were deleted on 29 Nov at the owner's request. Only `production` and `dev` remain. The point-in-time restore window on this project is **6 hours** (`history_retention_seconds = 21600`), not the 7 days `DEPLOY.md` sections 6 and 7 state. Take a snapshot branch before any risky production change.
 - Two calibration fixtures still score above their labels; see `CALIBRATION_REVIEW.md`.
 - The phone checklist was reported passed on 29 Nov; rerun `SMOKE_TEST.md` after any change to the practice loop.
-- The request id of a failed API call is in the JSON body and `x-request-id`, but **not shown on screen**. On a phone you find the log line by time and route. Showing a short reference in the error message would be a small component change, left for the UI branch.
+- On `main`, the request id of a failed API call is not shown on screen. `ui-followup` adds a copyable 8-character reference under each API error. Until that merges, on a phone you find the log line by time and route.
+- The segmented control (the theme switch and the part/source filters) has 36px options. That is below the project's 44px tap rule, though it meets WCAG 2.2 AA's 24px. The fix is `.segmented__option span { min-height: var(--tap-min) }`; it has not been made, because it changes the control's height and needs a look at the narrow sidebar.
+- `retrySeries` in `lib/db/progress.ts` does not return `overallCore`. Nothing renders it today, only `GET /api/progress`; add it before charting retries.
 - `app/login/page.tsx` still has a comment saying `ALLOWED_EMAILS` decides who gets in. It is a comment only; it was left alone because round 2 did not touch page files.
 - Promoting a preview deployment to production does not rebuild, so it bypasses the schema gate.
 
