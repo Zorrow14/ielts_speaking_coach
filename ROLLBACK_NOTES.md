@@ -159,6 +159,12 @@ names.
 
 ## Still open after this rollback
 
+> **Status as of 29 Nov 2026: everything below is resolved.** Production has
+> all eight migrations (`0000`–`0007`), the live build is `54305ad`, the
+> predeploy gate now fails any production build whose database is behind, and
+> `npm run smoke` passes. The restore-point branches listed below were deleted,
+> and `dev` no longer expires. Kept as written for the record.
+
 - **Production is still broken.** It has `0000`–`0001` only and is serving code
   that needs `0005`. `/api/question`, `/progress` and `/vocab` will keep failing
   until the migration runs. The rollback did not address this and was never going

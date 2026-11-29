@@ -254,7 +254,7 @@ Phases 1 to 5, feature A, UI redesign Stages 1 and 2, and hardening round 2 are 
 - Recording, marking and saving an answer, retry and compare, history after a reload, progress, saving a phrase, and sign-out: the whole `SMOKE_TEST.md` checklist.
 - Anything on a phone, including the live level meter on iPhone Safari.
 - Sign-in by `ALLOWED_GITHUB_IDS`. It is not set in Vercel yet, so production still uses the deprecated email list (and logs a warning on each sign-in).
-- The rotated database password (see the open security item under Status).
+- The rotated database password (see the open security item under Status). Rotating it means updating `DATABASE_URL` in Vercel for Production, and in `.env.local` for `dev`, then redeploying.
 
 **What still has not been done, and matters most:** record one real answer through the deployed app on a phone. Sign in with GitHub, answer a Part 1 question, and confirm the result saves and appears in history and progress. Everything else is inference until that happens.
 
@@ -271,8 +271,8 @@ Known limitations, recorded rather than hidden:
 - `script-src 'unsafe-inline'` remains in the CSP (see `next.config.ts`).
 - Audio duration is client-reported and only range-checked; the byte limit is the real server-side guard, because the server cannot measure duration without decoding.
 - The notebook search uses `ILIKE '%...%'`, which no btree index can serve. Fine at this size; `pg_trgm` would be the fix if it ever is not.
-- Vercel's `DATABASE_URL` is set for **both** Production and Preview, and both point at the `production` branch. A preview deploy can therefore write to real data. `DEPLOY.md` section 2 says they should be split. The steps are written up but not yet done.
-- The `dev` branch has a TTL and expires **2026-12-26**. An expired Neon branch is deleted with its data.
+- **Preview deployments have no database** (since 29 Nov 2026). `DATABASE_URL` in Vercel was narrowed to Production only, so a preview can no longer read or write real data. Previews' data pages fail, and preview sign-in never worked, because the OAuth callback is production-only. `DEPLOY.md` section 2 has the steps to give Preview the `dev` branch instead.
+- The `dev` branch's expiry was removed on 29 Nov 2026; it no longer gets deleted on 2026-12-26.
 - The Neon snapshot branches (`before-0002-0006`, `sqlcheck-phase4`, `before-0006`, `before-0007`) were deleted on 29 Nov at the owner's request. Only `production` and `dev` remain. The point-in-time restore window on this project is **6 hours** (`history_retention_seconds = 21600`), not the 7 days `DEPLOY.md` sections 6 and 7 state. Take a snapshot branch before any risky production change.
 - Two calibration fixtures still score above their labels; see `CALIBRATION_REVIEW.md`.
 - Nothing has been exercised on a real phone yet. `SMOKE_TEST.md` is the checklist for doing it.

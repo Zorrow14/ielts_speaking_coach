@@ -14,7 +14,7 @@ into a chat, a commit, an issue, or a log.
 
 | Variable | What it is | Notes |
 |---|---|---|
-| `DATABASE_URL` | Neon pooled connection string | Point Production at the `production` branch and Preview at `dev`, so a preview deploy cannot write to real data. |
+| `DATABASE_URL` | Neon pooled connection string | **Production only**, pointing at the Neon `production` branch. Since 29 Nov 2026 Preview has no `DATABASE_URL`, so a preview deploy cannot read or write real data. See section 2 for giving Preview the `dev` branch instead. |
 | `AUTH_SECRET` | Auth.js session signing key | Generate with `npx auth secret`. Changing it signs everyone out. |
 | `AUTH_GITHUB_ID` | GitHub OAuth app client id | One OAuth app per domain; see section 3. |
 | `AUTH_GITHUB_SECRET` | GitHub OAuth app client secret | **Must be set on Preview too**, or preview logins fail. |
@@ -41,12 +41,27 @@ Two branches, deliberately:
 | Branch | Used by | Why |
 |---|---|---|
 | `production` | The Vercel Production deployment | Holds your real practice history. |
-| `dev` | Local development, and Vercel Preview | Throwaway. `drizzle.config.ts` reads `.env.local`, so `npm run db:migrate` targets this by default. |
+| `dev` | Local development (and, optionally, Vercel Preview) | Throwaway. `drizzle.config.ts` reads `.env.local`, so `npm run db:migrate` targets this by default. Its expiry was removed on 29 Nov 2026. |
+
+**Preview deployments.** As of 29 Nov 2026, `DATABASE_URL` in Vercel is set
+for Production only, so a preview deploy has no database at all. Its pages
+that need data fail, and its `/api/health` reports `unreachable`. That is the
+safe default. Preview sign-in does not work in any case, because the GitHub
+OAuth app's callback is the production domain only. To give previews the `dev`
+branch instead:
+
+1. Neon → Branches → `dev` → **Connect** → copy the pooled string.
+2. Vercel → Settings → Environment Variables → **Add New** → Key
+   `DATABASE_URL`, paste the value, Environments: **Preview** only, Sensitive
+   on → Save.
+3. Redeploy a preview. The schema gate skips previews, so keep `dev` migrated
+   whenever production is.
 
 Checks worth making once:
 
-- **Remove any TTL on `dev`.** Neon creates branches with a 30-day expiry by
-  default, and an expired branch is deleted along with its data.
+- **Remove any TTL on `dev`** (done 29 Nov 2026). Neon creates branches with a
+  30-day expiry by default, and an expired branch is deleted along with its
+  data. Neon → Branches → the branch → its expiration setting.
 - **Confirm which branch a connection string points at** by its host: each
   branch has its own `ep-...` endpoint. Reveal `DATABASE_URL` in Vercel and
   compare the hostname against Neon → Branches → Connect.
@@ -352,8 +367,10 @@ that migration was additive. Old code against a newer schema is usually fine
 **A bad migration.** Neon branching makes this recoverable without a dump:
 
 1. Neon → Branches → `production` → **Restore** → choose a timestamp just
-   before the migration ran. Neon keeps a history window (7 days on the free
-   plan) and restores by creating a branch at that point in time.
+   before the migration ran. Neon keeps a history window and restores by
+   creating a branch at that point in time. **On this project the window is 6
+   hours** (`history_retention_seconds = 21600`), so a restore must happen the
+   same day. For anything older, you need a snapshot branch taken beforehand.
 2. Verify the restored data, then make it the branch Vercel uses.
 3. Fix the migration, test it on `dev`, and apply it again.
 
@@ -378,9 +395,10 @@ Name it something like `before-0006`. It is a copy-on-write snapshot: instant,
 and it costs almost nothing until the two diverge. If the change goes wrong,
 you still have the data as it was. Delete the branch once you are confident.
 
-Neon also offers scheduled **snapshots**; on the free plan the point-in-time
-history window is **7 days**, which is the real limit on how far back you can
-recover. If you ever want longer than that, the cheap answer is a periodic
+Neon also offers scheduled **snapshots**. This project's point-in-time
+history window is **6 hours** (`history_retention_seconds = 21600`, read from
+the Neon project settings on 29 Nov 2026), which is the real limit on how far
+back you can recover without a snapshot branch. If you ever want longer than that, the cheap answer is a periodic
 `pg_dump` to somewhere outside Neon, not a bigger plan.
 
 **What is not backed up, by design:** audio. It exists only in browser memory
@@ -407,5 +425,6 @@ the whole production branch for one row.
 - **Gemini free tier** rate limits are per model and low. `gemini-3.5-flash-lite`
   copes with a practice session; `gemini-4-hydrogen` allows only 5 requests per
   minute, which one session exceeds.
-- **Neon free tier**: one project, a 7-day history window, and branches that
-  expire after 30 days unless you clear the TTL.
+- **Neon free tier**: one project, a short history window (6 hours on this
+  project; check Project settings → Storage), and branches that expire after
+  30 days unless you clear the TTL.
