@@ -280,7 +280,7 @@ export default function Recorder({
   const progress = Math.min(1, elapsedMs / MAX_RECORDING_MS);
 
   return (
-    <div className={`recorder${recording ? " recorder--recording" : ""}`}>
+    <div className="recorder">
       {error ? (
         <p className="alert" role="alert">
           {error}
@@ -365,7 +365,7 @@ export default function Recorder({
           <span className="record-button__disc" aria-hidden="true">
             <Icon name="mic" />
           </span>
-          <span className="record-button__label">
+          <span>
             {state === "starting" ? "Waiting for microphone..." : label}
           </span>
         </button>

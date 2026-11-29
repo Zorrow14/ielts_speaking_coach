@@ -61,6 +61,15 @@
     color: var(--color-text-muted);
   }
 
+  /* The streak figure on the progress page. Its rule was lost when the
+     redesign pruned this file, leaving the number as plain body text. */
+  .big-clock {
+    font-family: var(--font-mono);
+    font-size: var(--text-2xl);
+    line-height: 1.1;
+    font-variant-numeric: tabular-nums;
+  }
+
   .history__scores {
     display: flex;
     flex-wrap: wrap;
