@@ -30,7 +30,7 @@ Phases 1 to 5 are code-complete and committed on `main`, pushed to https://githu
   - `feedback.overall_core`, the overall without pronunciation, in the data layer only.
   - A fix for `GET /api/progress`, which had returned 500 for any user with an answer.
 
-  268 tests run offline, plus 22 database tests that pass against `dev`.
+  431 tests run offline (counted on 30 Nov 2026 with `DATABASE_URL` empty; the 22 database tests skip), plus 22 database tests that pass against `dev`.
 
 Lint, typecheck, build and tests all pass. What has been checked against live services:
 
@@ -46,6 +46,8 @@ Lint, typecheck, build and tests all pass. What has been checked against live se
 
 **Database password rotated (29 Nov 2026).** The `neondb_owner` password had been exposed in a chat transcript more than once. It was reset, `DATABASE_URL` in Vercel (Production) was updated, and production was redeployed as `dpl_85iqrRmvjEs8YZpB3UroA7oboGyZ`, after the edit. Health is 200 with the database reachable, and `.env.local` connects to `dev` (`db:check` in sync). **Never paste a connection string into a chat, an issue or a `Read-Host` label.** Use the masked prompt in `DEPLOY.md` section 4.
 
+**Multi-user work is in progress on branch `multi-user`, per `MULTI_USER.md`** (design approved 30 Nov 2026; nothing built or deployed yet).
+
 `IELTS_Speaking_Coach_Project_Plan.md` (plan date 26 Nov 2026) is the authoritative spec. Read it before making architectural choices; update it when a decision in it changes, and keep this file in sync with what actually exists.
 
 ## What this app is
@@ -59,7 +61,7 @@ Scores are AI estimates and must always be labeled as such in the UI — never p
 - **No `localStorage` / `sessionStorage` for app data.** Everything persists in Neon.
 - **Never call Gemini from the browser.** The key lives in server environment variables only.
 - **Store transcripts and feedback only.** Never save or log audio.
-- **Every table has `user_id`, and every query filters by it.**
+- **User data:** every table that holds a user's data has `user_id` with `ON DELETE CASCADE`, and every query on such a table filters by `user_id`. Only `invites`, `signup_tokens` and `limit_buckets` have no `user_id`; a structure test fails on any other (reasons in `MULTI_USER.md` section 9). Identity and admin lookups (`lib/db/identity.ts`, `admin.ts`, `invites.ts`) return identity or admin fields only, never practice data.
 - **Secrets:** never print or commit `.env*`. Keep a `.env.example` with variable names only.
 - Label all scores as estimates. Never present Pronunciation as a real band.
 
@@ -287,7 +289,7 @@ Phases 1 to 5, feature A, UI redesign Stages 1 and 2, hardening round 2 and the 
 - The full `SMOKE_TEST.md` checklist passed, as reported by the owner: sign-in, a recorded and marked Part 1 session, results, retry and compare, history after a reload, progress, saving a phrase, and sign-out.
 - The rotated database password is in use (health reachable after the redeploy).
 - `npm run smoke` passes all 9 anonymous checks: health, schema counts, route protection, the 401 JSON contract and the security headers.
-- Lint, typecheck, build and 268 offline tests pass on `main`. The 22 database tests pass against `dev`.
+- Lint, typecheck, build and 431 offline tests pass on `main`. The 22 database tests pass against `dev`.
 
 **Not verified in production:**
 
