@@ -15,7 +15,7 @@ Phases 1 to 5 are code-complete and committed on `main`, pushed to https://githu
 - Phase 5: an atomic daily cap, a per-minute burst cap, Gemini timeouts and classified failures, idempotent evaluation, structured request logging, security headers, error boundaries, and `DEPLOY.md`.
 - Post-incident hardening (28 Nov): `lib/db-guard.ts` so a database failure is a classified 503 rather than a bare 500, `npm run db:check`, and a `/api/health` that reports schema drift.
 - Feature A (retry a question and compare) and the UI redesign (Stages 1 and 2), both on `main`.
-- UI follow-up (29 Nov, branch `ui-followup`, **not merged**). Its contents:
+- UI follow-up (29 Nov, **merged to `main` and deployed**, commit `ee3f59d`). Its contents:
   - The core overall leads every screen, with the with-pronunciation figure secondary.
   - A copyable error reference under API errors.
   - Zero orphan class names, enforced by a test.
@@ -273,7 +273,7 @@ System by default; a System / Light / Dark switch (`components/ThemeToggle.tsx`)
 
 ## Current phase
 
-Phases 1 to 5, feature A, UI redesign Stages 1 and 2, and hardening round 2 are all on `main` and deployed. Production's schema matches `main`, and the owner has run the full phone checklist against it. `ui-followup` (two overall figures, error references, orphan classes, static accessibility checks) is finished but **not merged**. What remains:
+Phases 1 to 5, feature A, UI redesign Stages 1 and 2, hardening round 2 and the UI follow-up are all on `main` and deployed. Production's schema matches `main`, and the owner has run the full phone checklist against it. The UI follow-up (two overall figures, error references, orphan classes, static accessibility checks) is live: production build `ee3f59d` passed the schema gate and `npm run smoke` passes 9/9. Its signed-in screens have not been looked at yet. What remains:
 - `UI_CHECKLIST.md`, by hand.
 - Stages 3 and 4 as far as that checklist leaves them open (see "Redesign stages").
 - Features B–D.
@@ -314,7 +314,7 @@ Known limitations, recorded rather than hidden:
 - The Neon snapshot branches (`before-0002-0006`, `sqlcheck-phase4`, `before-0006`, `before-0007`) were deleted on 29 Nov at the owner's request. Only `production` and `dev` remain. The point-in-time restore window on this project is **6 hours** (`history_retention_seconds = 21600`), not the 7 days `DEPLOY.md` sections 6 and 7 state. Take a snapshot branch before any risky production change.
 - Two calibration fixtures still score above their labels; see `CALIBRATION_REVIEW.md`.
 - The phone checklist was reported passed on 29 Nov; rerun `SMOKE_TEST.md` after any change to the practice loop.
-- On `main`, the request id of a failed API call is not shown on screen. `ui-followup` adds a copyable 8-character reference under each API error. Until that merges, on a phone you find the log line by time and route.
+- A failed API call now shows a copyable 8-character reference under the message (since `ee3f59d`). It has not yet been seen on a real error in production, and finding a log line by that prefix in Vercel's search is untested.
 - The segmented control (the theme switch and the part/source filters) has 36px options. That is below the project's 44px tap rule, though it meets WCAG 2.2 AA's 24px. The fix is `.segmented__option span { min-height: var(--tap-min) }`; it has not been made, because it changes the control's height and needs a look at the narrow sidebar.
 - `retrySeries` in `lib/db/progress.ts` does not return `overallCore`. Nothing renders it today, only `GET /api/progress`; add it before charting retries.
 - `app/login/page.tsx` still has a comment saying `ALLOWED_EMAILS` decides who gets in. It is a comment only; it was left alone because round 2 did not touch page files.
