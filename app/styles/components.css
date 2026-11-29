@@ -724,6 +724,42 @@
     border-left-color: var(--color-success);
   }
 
+  /* An alert that carries a reference wraps it onto its own line. */
+  .alert {
+    flex-wrap: wrap;
+  }
+
+  /* "Reference 1a2b3c4d": the first 8 characters of the request id, tappable
+     to copy. Contains no user content - see lib/error-reference.ts. */
+  .error-ref {
+    flex-basis: 100%;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    font-size: var(--text-sm);
+    color: var(--color-text-muted);
+  }
+
+  .error-ref__code {
+    display: inline-flex;
+    align-items: center;
+    min-block-size: var(--tap-min);
+    min-inline-size: var(--tap-min);
+    padding-inline: var(--space-3);
+    border: 1px solid var(--color-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface);
+    color: var(--color-text);
+    font: inherit;
+    cursor: copy;
+  }
+
+  .error-ref__code code {
+    font-family: var(--font-mono);
+    letter-spacing: 0.04em;
+  }
+
   /* Fixed above the bottom nav on phones. Announced via role="status". */
   .toast-region {
     position: fixed;

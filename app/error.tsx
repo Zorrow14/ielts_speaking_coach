@@ -3,13 +3,16 @@
 /**
  * Error boundary for the app segment.
  *
- * Shows the digest, not the message: Next replaces server error messages with
- * an opaque digest in production precisely so internals do not reach the
- * browser, and the digest is what matches the server log line. Quoting it is
- * how a failure gets traced without leaking anything.
+ * Shows a short reference from the digest, not the message: Next replaces
+ * server error messages with an opaque digest in production precisely so
+ * internals do not reach the browser, and the digest is what matches the
+ * server log line. Its first 8 characters are enough to search for, and
+ * formatReference() refuses anything that is not an opaque id.
  */
 import { useEffect } from "react";
 import Link from "next/link";
+import ErrorReference from "@/components/ErrorReference";
+import { formatReference } from "@/lib/error-reference";
 
 export default function Error({
   error,
@@ -39,11 +42,7 @@ export default function Error({
           This page failed to load. Nothing you recorded has been lost &mdash;
           answers that were already marked are saved.
         </p>
-        {error.digest ? (
-          <p className="muted">
-            Reference: <code>{error.digest}</code>
-          </p>
-        ) : null}
+        <ErrorReference reference={formatReference(error.digest)} />
         <div className="row">
           <button type="button" className="button" onClick={reset}>
             Try again

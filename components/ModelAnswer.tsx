@@ -11,11 +11,13 @@
  */
 import { useState } from "react";
 import Icon from "./Icon";
+import ErrorReference from "./ErrorReference";
+import { referenceFrom } from "@/lib/error-reference";
 
 type State =
   | { stage: "idle" }
   | { stage: "loading" }
-  | { stage: "error"; message: string }
+  | { stage: "error"; message: string; reference?: string | null }
   | { stage: "ready"; answer: string; changes: string[] };
 
 export default function ModelAnswer({ answerId }: { answerId: string }) {
@@ -34,6 +36,7 @@ export default function ModelAnswer({ answerId }: { answerId: string }) {
         setState({
           stage: "error",
           message: data.error ?? "Could not write an example answer.",
+          reference: referenceFrom(data, response.headers.get("x-request-id")),
         });
         return;
       }
@@ -91,9 +94,10 @@ export default function ModelAnswer({ answerId }: { answerId: string }) {
         </div>
       </div>
       {state.stage === "error" ? (
-        <p className="alert" role="alert">
-          {state.message}
-        </p>
+        <div className="alert" role="alert">
+          <p>{state.message}</p>
+          <ErrorReference reference={state.reference ?? null} />
+        </div>
       ) : null}
       <button
         type="button"
