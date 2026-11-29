@@ -1,8 +1,21 @@
 # Multi-user design
 
-**Status: Stage 1 draft, awaiting the owner's approval (30 Nov 2026).** Nothing in this file is built yet. Where it says "will", read "will, once approved".
+**Status: Stage 1 draft, revision 2, awaiting the owner's approval (30 Nov 2026).** Nothing in this file is built yet. Where it says "will", read "will, once approved". Revision 2 incorporates the Stage 1 security review: 1 blocker and 3 high findings, all addressed below.
 
 The goal, from `MULTI_USER_TASK.md`: an invite-only app with sign-in by Google, GitHub, or email and password. It stays free, with a daily limit per user. Each person's data is private to them and can be deleted. Guest mode is out of scope, and `backup/guest-attempt-20261127` stays untouched.
+
+## Changes from the brief that need your explicit approval
+
+These are the places where the design does something other than what `MULTI_USER_TASK.md` says, with the reason for each.
+
+| # | Brief says | Design does | Why |
+|---|---|---|---|
+| A | Email-verification tokens for a newly created user | **Accounts are created only after the email is verified**, from `signup_tokens`, which exist before the user does. The password is set on the verify page. | Under the brief's design, anyone who knows your email could create a pending account with *their* password. If you then clicked the verification link sent to you, you would activate a password they know. See section 3. |
+| B | A global cap on non-admin *evaluations*, default 60 | A global cap on non-admin *Gemini requests* (`GLOBAL_DAILY_REQUEST_CAP`), default 150, which is about 60 marked answers plus their questions. The per-user limit of 10 still counts evaluations only. | Generating questions uses the provider's quota too. Counting evaluations alone would let invited users drain it anyway. See section 5. |
+| C | Logs use "a hashed id" | Logs keep `users.id`. | It is a random UUID with nothing personal in it, and it is what lets you find the matching database row when debugging. A keyed hash of it would hide nothing from someone who can already see the database. |
+| D | Migrations purely additive | `0008` is additive **except for one index swap**. It drops the unique `users_email_lower_idx` and adds a unique index on verified emails only. | Without it, an unverified GitHub email or an abandoned sign-up could claim your address and block you (your decision 3). It is safe: production's only row has a null `email_verified_at`. |
+| E | Rollback: "Code can be reverted. The migrations stay." | **After Stage 3 merges, the rollback is the kill switches** (`SIGNUP_MODE=closed`, `USERS_ENABLED=0`), **never a code revert to pre-Stage-3 `main`**. | Once duplicate emails are allowed, the old `ensureUser` (a `limit 1` by email with no `ORDER BY`) could attach your sign-in to someone else's row. If code must go back, revert to a commit that has the new identity code. |
+| F | Refuse any provider whose email already belongs to another account | Refuse only when the provider **vouches** for the email (Google with `email_verified`). An unverified GitHub email is never compared. | An email the provider doesn't vouch for proves nothing, so a duplicate unverified row is harmless. Comparing it would reveal, to anyone holding an invite, which emails have accounts. |
 
 ## 0. Decisions already taken (owner, after Stage 0)
 
@@ -12,7 +25,7 @@ The goal, from `MULTI_USER_TASK.md`: an invite-only app with sign-in by Google, 
 | 2 | What happens to `invites.created_by` when that admin's account is deleted? | `ON DELETE SET NULL`. The account that redeemed an invite is recorded as `users.invite_id`. |
 | 3 | Is email unique? | Only among **verified** emails, through a partial unique index. |
 | 4 | May the three tests that pin the old model be replaced? | Yes, each by an equal or stronger test, named in the commit message. See section 10. |
-| 5 | What do caps count? | Left to the orchestrator. Decided in section 5. |
+| 5 | What do caps count? | Left to the orchestrator. Decided in section 5; approval item B. |
 | 6 | Is `/api/health` public? | Yes. |
 | 7 | Do OAuth users verify their email? | No. Verification applies to the email-and-password path only. |
 | 8 | How does the owner recover if the owner-link goes wrong? | By manual SQL. There is no emergency allowlist. The SQL goes in `DEPLOY.md` in Stage 6. |
@@ -30,10 +43,14 @@ The goal, from `MULTI_USER_TASK.md`: an invite-only app with sign-in by Google, 
 - **A user has at most one account per provider.** `unique (user_id, provider)` prevents linking two GitHub accounts to one user.
 - **Emails are never used to link accounts automatically.** Auth.js with no adapter never links accounts anyway (`allowDangerousEmailAccountLinking` does nothing without one). We add no linking of our own except the Settings flow below.
 - **Linking only happens from Settings, while signed in.**
-  1. The server action `startLink(provider)` sets a signed, httpOnly cookie, `link_intent = {userId, provider, exp: 10 min}`, then calls `signIn(provider)`.
-  2. In the `signIn` callback, if that cookie is valid and its `userId` equals the current session's user, the callback writes the `accounts` row and returns the string `"/settings?linked=<provider>"`. Returning a string redirects before Auth.js issues a new session, so the existing session is kept.
+  1. The server action `startLink(provider)` sets a sealed cookie, `link_intent = {purpose: "link", userId, provider, exp: 10 min}`, then calls `signIn(provider)`.
+  2. The `signIn` callback calls `auth()` itself to read the current session. If the cookie opens, its purpose is `link`, its `userId` equals the session's user, and the session is in state `ok`, the callback writes the `accounts` row and returns `"/settings?linked=<provider>"`. Returning a string redirects before Auth.js issues a new session, so the existing session is kept.
   3. If the provider account already belongs to another user, the link is refused with `/settings?link_error=elsewhere`.
-  4. Without a valid intent cookie, an OAuth sign-in never links anything. This blocks the attack where someone sends a victim a link-account URL.
+  4. Without a valid intent cookie, an OAuth sign-in never links anything. Together with OAuth's own state and PKCE checks, this blocks the attack where someone sends a victim a link-account URL.
+- **Sealed cookies** (both `link_intent` and `invite`):
+  - HMAC-SHA256 with a key derived from `AUTH_SECRET` by HKDF, with a **separate label for each purpose** (`"cookie-invite-v1"`, `"cookie-link-v1"`).
+  - A `purpose` field that is checked when the cookie is opened.
+  - Attributes: `__Host-` prefix, `Path=/`, `HttpOnly`, `Secure`, and **`SameSite=Lax`**. Strict would not be sent on the provider's cross-site redirect back to us.
 - **The owner's existing row is attached by a script, `scripts/link-owner-account.mts`** (owned by db-builder).
   - Arguments: `--github-id <numeric id>` is required, plus exactly one of `--user-id <uuid>` or `--email <address>`. Nothing is hard-coded.
   - It is a dry run by default. It prints:
@@ -42,11 +59,10 @@ The goal, from `MULTI_USER_TASK.md`: an invite-only app with sign-in by Google, 
     - whether an `accounts` row already exists;
     - the planned changes.
   - It refuses if zero or several users match, or if that GitHub id is already linked to a different user.
-  - `--apply` inserts `accounts (github, <id>, <user>)` (doing nothing if the row already exists) and sets `role = 'admin'`. Running it twice is safe.
+  - `--apply` inserts `accounts (github, <id>, <user>)`, doing nothing if the row already exists, and sets `role = 'admin'`. Running it twice is safe.
   - **Finding the id:** open `https://api.github.com/users/<your-login>` and read `"id"`. It is a number, not the login.
-  - **Verifying:**
-    - Re-run the dry run. It should report "already linked, role admin" and the same counts as before.
-    - Sign in with GitHub. Home, history and progress should show your history.
+  - **Verifying, before the merge:** re-run the dry run. It must report "linked to <user id>, role admin" and the same counts as the first run. A sign-in at this point proves nothing, because the old email lookup is still running.
+  - **Verifying, after the merge:** sign in with GitHub. Home, history and progress should show your history.
 - **Recovery is manual SQL** (owner's decision 8). `DEPLOY.md` will hold the exact statements:
   - insert the `accounts` row;
   - set `role = 'admin'`.
@@ -61,13 +77,16 @@ Rejected:
 - **`SIGNUP_MODE`** takes `closed`, `invite` or `open`.
   - If it is missing, empty, unknown or `open`, it behaves as `closed`. `open` is reserved and does not exist yet.
   - Only `closed` and `invite` are implemented and tested.
-  - The value is read on each request, so changing the env var and redeploying takes effect at once.
-- **An invite is needed once, when an account is first created, by any method.** A returning account never needs one.
+  - It is checked **every time an account is about to be created**. That covers the OAuth `signIn` callback and the `/verify` step of an email sign-up, so switching to `closed` stops sign-ups that are already half-way through.
+- **An invite is needed once, when an account is first created, by any method.** A returning account never needs one. No account can ever be created without an invite:
+  - `inviteId` is a required `string` in every interface;
+  - `signup_tokens.invite_id` is NOT NULL;
+  - the CTE below is the only statement that inserts into `users`, which a structure test enforces.
 - **The `invites` table** has these columns:
   - `id`
   - `code_hash` (unique)
   - `created_by` (nullable, `SET NULL`)
-  - `label`: an optional note of up to 60 characters, written by the admin (for example "for my classmate"), so the list can be told apart
+  - `label`: an optional note of up to 60 characters, written by the admin, so the list can be told apart. It is mentioned on `/privacy`, and the admin can clear it.
   - `max_uses` (default 1, at least 1)
   - `used_count` (default 0, checked never to exceed `max_uses`)
   - `expires_at` (not null; the admin picks 1 to 30 days, default 7)
@@ -91,160 +110,216 @@ Rejected:
     insert into accounts (...) select u.id, ... from u returning user_id
     ```
 
-    It is one statement, so it is atomic on `neon-http`. Two people can't take the last slot, because the update locks the row and re-checks `used_count < max_uses`. If the accounts insert fails (for example the account already exists), the whole statement rolls back and the invite is not used up. No rows back means `invite_unavailable`.
+    - It is one statement, so it is atomic on `neon-http`. Two people can't take the last slot, because the update locks the row and re-checks `used_count < max_uses`.
+    - **No `ON CONFLICT DO NOTHING` anywhere in the chain.** Any conflict aborts the whole statement, so the invite is never used up by a failed sign-up.
+    - Results map to errors:
+      - no rows back: `invite_unavailable`
+      - a unique violation on `accounts`: `account_exists`
+      - a unique violation on `users_verified_email_idx`: `email_in_use`
 - **OAuth sign-up.**
   1. `/signup` takes the code.
-  2. The server action checks it and sets a signed, httpOnly, `Secure`, `SameSite=Lax` cookie, `invite = {inviteId, exp: 15 min}`. The cookie holds the id, never the code. It must be `Lax`, because Google and GitHub return with a cross-site GET.
+  2. The server action checks it and sets the sealed `invite = {purpose: "invite", inviteId, exp: 15 min}` cookie. It holds the id, never the code.
   3. The visitor picks Google or GitHub.
-  4. When the `signIn` callback sees a new identity, it reads the cookie (through `next/headers`) and runs the CTE.
-  5. Stage 3 must test, on `dev`, that clearing the cookie from inside the callback survives Auth.js's own response cookies. The design doesn't depend on it, because redemption is atomic.
-- **Email conflicts when creating an account.** A conflict means the new account's email equals a **verified** email that already belongs to a user.
-  - If the provider vouches for the email (Google with `email_verified === true`), refuse with `email_in_use`: "This email already has an account. Sign in with the method you used before, then add Google in Settings." Only the mailbox's owner can reach this message, so it reveals nothing to anyone else.
-  - If the provider doesn't vouch for it (GitHub), refuse with the generic `signup_refused`: "We couldn't create an account with this sign-in. If you already have an account, use the method you signed up with."
-  - Credentials never shows a conflict at all (section 3).
+  4. When the `signIn` callback sees a new identity, it reads the cookie (through `next/headers`), runs the decision, then the CTE.
+  5. Stage 3 must test, on `dev`, that clearing the cookie from inside the callback survives Auth.js's own response cookies. The design doesn't depend on it, because redemption is atomic, and replaying the cookie gives no more than the code itself would.
+- **Email conflicts when creating an account** (approval item F).
+  - **Only an email the provider vouches for is compared:** Google with `email_verified === true`, or our own verify step.
+  - A vouched email that equals another user's **verified** email is refused with `email_in_use`: "This email already has an account. Sign in with the method you used before, then add Google in Settings." Only the mailbox's owner can reach this message.
+  - GitHub emails are never compared, so the GitHub path has no email oracle. The row is created with `email_verified_at = null`.
 - **What is never shown:** whether an email exists, whether an invite exists but has expired or been revoked (all of them are `invite_invalid`), or which check failed, beyond the codes listed in section 11.
 
 Rejected:
 - **Redeeming the invite when the code is entered.** If sign-up then failed, the code would be used up for nothing.
 - **Carrying the raw code in the cookie or a query string.** It would end up in logs and browser history.
 - **A separate `invite_redemptions` table.** `users.invite_id` records the same fact, and deleting the user removes it.
+- **A generic refusal for GitHub email conflicts** (revision 1). It reveals, to an invite holder, whether an email has an account.
 
 ## 3. Email and password
 
-- **Accounts with a password are created only after the email is verified.** This means an unverified account can't exist, and someone can't claim another person's email by signing up with it and never verifying.
-  1. `/signup`, email path: the visitor enters an email and the invite code. The screen **always** shows "Check your inbox", whatever happens.
-  2. Behind that screen:
-     - If the email already belongs to a verified user, we send "You already have an account; sign in or reset your password", and no token.
-     - Otherwise we create a `signup_tokens` row: `token_hash` (unique), `email`, `invite_id`, `expires_at` 24 hours ahead. Then we send the link.
-  3. The link is `/verify#t=<token>`. Browsers never send the part after `#` to the server, so the token never appears in Vercel's request logs. A tiny client component moves it into a hidden field, and the form is submitted by POST. This step needs JavaScript, which is accepted.
-  4. On `/verify` the person **sets their password**. One server action then:
-     - deletes the token (`delete ... where token_hash = $1 and expires_at > now() returning email, invite_id`), which is what makes it single-use;
-     - hashes the password;
-     - runs the invite CTE to create `users` (with `email_verified_at = now()` and `password_hash`) and `accounts (credentials, users.id)`.
-  5. Then it signs the person in.
-- **This changes the prompt's design (needs approval).** The prompt has an `email_verification_tokens` table pointing at an unverified user. That is replaced by `signup_tokens`, which exist before the user does. The prompt's design would let anyone who knew your email create a pending account with *their* password. If you then clicked the verification link sent to you, you would activate a password they know.
-- **Password reset.**
-  - `/reset` takes an email and always shows "Check your inbox". A token is created and sent only if a credentials user with that verified email exists. Nothing is sent for an unknown email.
-  - `password_reset_tokens` holds `user_id` (`CASCADE`), `token_hash` (unique), `expires_at` (1 hour) and `created_at`. Issuing a new token deletes that user's older ones.
-  - The link is `/reset#t=<token>`, then a form POST. The new password is set by `delete ... returning user_id`, which bumps `users.session_version` and so signs out every other session.
-- **Password hashing** uses `node:crypto` scrypt, the async version (never `scryptSync` while handling a request).
-  - Each user gets a random 16-byte salt and a 64-byte key.
-  - The starting parameters are `N = 2^17`, `r = 8`, `p = 1`, with `maxmem = 256 MiB`, which is the OWASP minimum. Stage 3 measures the time on Vercel and may lower it to `2^16`, never below.
-  - Comparison is constant-time, with `timingSafeEqual`.
-  - The stored format, `scrypt$<logN>$<r>$<p>$<salt b64>$<hash b64>`, keeps the parameters with the hash. Raising them later means re-hashing at the next successful login.
-- **Password rules.**
-  - The password is NFKC-normalised. Its length is counted in characters (code points): at least 10, at most 128.
-  - There are no composition rules.
-  - A password is never logged, and never put in an error, a response or a URL.
-- **Login.**
-  - `authorize()` looks up `users` by `lower(email)`, keeping only rows where `email_verified_at is not null and password_hash is not null`. The partial unique index means there is at most one.
-  - If no row matches, it still verifies against a fixed dummy hash, so the response takes the same time.
-  - Every failure throws the same `CredentialsSignin` with code `credentials`. The page shows "Email or password is incorrect."
-  - A disabled account gives `disabled` **only after the correct password**.
-- **Login limits are counted inside `authorize()`.** `/api/auth/callback/credentials` can be reached directly, so a limit placed in the server action alone could be bypassed.
-  - Each attempt uses one slot:
-    - per email hash: 10 an hour;
-    - per IP hash: 30 an hour.
-  - A refusal looks exactly like a wrong password.
-  - If no client IP can be found, only the per-account limit applies. That is a deliberate choice to fail open for IP.
-- **Sending email** goes through `interface EmailSender { send(msg: { to: string; subject: string; text: string }): Promise<void> }`.
-  - Tests use an in-memory fake.
-  - Until you choose a provider, production gets a sender that refuses to send. Sign-up and reset still show "Check your inbox". The failure is logged as `email_unavailable`, with no address or token.
-  - There is no "dev sender" that prints tokens.
-  - **The provider comparison (Resend, Postmark, SMTP) is deferred to Stage 3, at the owner's request.** Nothing gets installed until you choose.
+**Accounts with a password are created only after the email is verified** (approval item A).
+
+1. **`/signup`, email path.** The visitor enters an email and the invite code. The response, **"Check your inbox"**, is returned immediately. Everything that depends on whether the email exists runs after the response, in `after()` from `next/server`, so the timing reveals nothing:
+   - If the email already belongs to a verified user, we send a "you already have an account" email, worded for how they signed up (with Google, with GitHub, or with a password and a reset link). No token is created.
+   - Otherwise we create a `signup_tokens` row. The token is 256 random bits; the row stores its SHA-256 as `token_hash` (unique), plus the `email`, the `invite_id` (NOT NULL) and `expires_at` 24 hours ahead. Then we send the link.
+2. **The link is `/verify#t=<token>`.**
+   - Browsers never send the part after `#` to the server, so the token never appears in Vercel's request logs or in a Referer.
+   - A tiny client component reads it, calls `history.replaceState` so it leaves the address bar and history, and puts it in a hidden field. The form is submitted by POST.
+   - `/verify` and `/reset` send `Cache-Control: no-store`.
+   - Click tracking must be off for these emails at whichever provider is chosen.
+   - This step needs JavaScript, which is accepted.
+3. **On `/verify` the person sets their password.** One server action, in this order:
+   1. consume the per-IP token-submission limit;
+   2. check `signupMode() === "invite"`;
+   3. delete the token (`delete ... where token_hash = $1 and expires_at > now() returning email, invite_id`), which is what makes it single-use;
+   4. hash the password;
+   5. run the CTE to create `users` (with `email_verified_at = now()` and `password_hash`) and `accounts (credentials, users.id)`;
+   6. delete every other `signup_tokens` row with that `lower(email)`;
+   7. sign the person in.
+
+**Password reset.**
+- `/reset` takes an email and returns "Check your inbox" immediately. The rest runs in `after()`: a token is created and sent only if a credentials user with that verified email exists.
+- `password_reset_tokens` holds `user_id` (`CASCADE`), `token_hash` (256 bits, stored as SHA-256, unique), `expires_at` (1 hour) and `created_at`. Issuing a new token deletes that user's older ones.
+- The link is `/reset#t=<token>`, handled the same way as `/verify`.
+- Setting the new password uses `delete ... returning user_id`, then bumps `session_version`, which signs out every session.
+
+**Change password** (Settings, credentials users only).
+- The current password is required.
+- Each attempt uses a slot in the same login limits.
+- After the change it bumps `session_version`, then re-issues the **current** session through Auth.js's update trigger. The `jwt` callback takes the new `sv` from its own database read, never from data sent by the client. Other sessions are signed out; this one stays.
+
+**Password hashing.**
+- `node:crypto` scrypt, the async version (never `scryptSync` while handling a request).
+- Each user gets a random 16-byte salt and a 64-byte key.
+- The starting parameters are `N = 2^16`, `r = 8`, `p = 2`, about 64 MiB. That is one of OWASP's equivalent settings, chosen over `2^17/8/1` (128 MiB) to halve memory per hash on serverless. Stage 3 measures it on Vercel.
+- **Limits are always consumed before hashing**, so a flood of requests can't exhaust memory.
+- Comparison is constant-time, with `timingSafeEqual`.
+- The stored format, `scrypt$<logN>$<r>$<p>$<salt b64>$<hash b64>`, keeps the parameters with the hash. Raising them later means re-hashing at the next successful login.
+
+**Password rules.**
+- The password is NFKC-normalised. Its length is counted in characters (code points): at least 10, at most 128.
+- There are no composition rules.
+- A password is never logged, and never put in an error, a response or a URL.
+
+**Login.**
+- `authorize()` first consumes the login limits (section 5).
+- It then looks up `users` by `lower(email)`, keeping only rows where `email_verified_at is not null and password_hash is not null`. The partial unique index means there is at most one.
+- If no row matches, it still verifies against a fixed dummy hash, so the response takes the same time.
+- Every failure throws the same `CredentialsSignin` with code `credentials`, including a refusal by the limits. The page shows "Email or password is incorrect."
+- A disabled account gives `disabled` **only after the correct password**.
+
+**Sending email** goes through `interface EmailSender { send(msg: { to: string; subject: string; text: string }): Promise<void> }`.
+- Tests use an in-memory fake.
+- Until you choose a provider, production gets a sender that refuses to send. Sign-up and reset still show "Check your inbox". The failure is logged as `email_unavailable`, with no address or token.
+- There is no "dev sender" that prints tokens.
+- **The provider comparison (Resend, Postmark, SMTP) is deferred to Stage 3, at the owner's request.** Nothing gets installed until you choose.
 
 Rejected:
-- **An unverified `users` row plus a verification token** (the prompt's version). It allows the takeover described above.
+- **An unverified `users` row plus a verification token** (the brief's version). It allows the takeover described in approval item A.
 - **bcrypt or argon2.** Both need a new dependency. scrypt is built into Node.
 - **A different error for "unknown email".** It would reveal which emails have accounts.
+- **Sending email inline before responding.** The provider's round trip would show in the response time and reveal which emails exist.
 
 ## 4. Sessions, disabled users, kill switch
 
-- **The session stays a JWT.** The token carries `appUserId` and `sv` (the user's `session_version` at sign-in). Lifetime stays at 30 days. Long sessions are safe because of the check below.
-- **The `jwt` callback checks the database on every `auth()` call.** On calls that aren't a sign-in, it runs `loadSessionUser(appUserId)`, which returns `{role, disabledAt, sessionVersion}`.
-  - If the row is missing, `disabled_at` is set, or `sv` is out of date, it returns `null`. Auth.js then clears the cookie, so the user is signed out **within one request**.
-  - If the database fails, it sets `token.dbUnavailable = true` and keeps the cookie. `requireUser()` then returns the usual classified 503. A brief outage must not sign everyone out, but nobody gets served either.
-  - The role comes from that same read, so promoting or demoting someone takes effect at once.
-  - The cost is one indexed primary-key read per request.
-- **`proxy.ts` stays a coarse gate.** It runs on the edge-safe config with no database, so it can only ask whether someone is signed in. The authority is `auth()` running in Node, inside every page and route.
-- **`USERS_ENABLED=0`** makes `requireUser()` refuse every non-admin with a 503 and the message "The app is paused for maintenance. Your data is safe." This happens before any cap or Gemini call. Pages show the same notice. Admins are unaffected.
-- **Disabling** sets `users.disabled_at`.
-  - An admin can't disable themselves.
+**What Auth.js actually does** (`next-auth` 5.0.0-beta.32, `src/lib/index.ts:137-151, 200-205`):
+- Calling `auth()` with no arguments, as pages, routes and server actions do, returns the parsed session and **drops `Set-Cookie`**. A `jwt` callback that returns null makes `auth()` return null, but the cookie stays.
+- `proxy.ts` runs the edge-safe config with the default `jwt` callback, so it keeps treating that cookie as signed in.
+
+Signing someone out therefore needs a place that can write cookies. The design:
+
+- **The JWT** carries `appUserId` and `sv` (the user's `session_version` at sign-in). **A missing `sv` counts as 0**, so tokens issued before this change, including the owner's, stay valid across the deploy. A test pins this. Lifetime stays at 30 days.
+- **The `jwt` callback recomputes the state on every call.** On calls that aren't a sign-in, it runs `loadSessionUser(appUserId)` through `dbCall`, then **overwrites** `token.state`:
+
+  | Database read | `token.state` |
+  |---|---|
+  | row found, enabled, `sv` matches | `ok`, with `role` from this read |
+  | row missing, or `sv` out of date | `ended` |
+  | `disabled_at` set | `disabled` |
+  | the read failed | `db_unavailable` |
+
+  - The callback never returns null.
+  - It never trusts a `state` or `role` left in the token by an earlier call; both are rewritten every time.
+  - The `session` callback exposes `id` and `role` **only when the state is `ok`**, plus the state itself.
+- **Every check goes through one helper.** `requireUser()`, `requirePageUser()`, `requireAdmin()` and `getViewer()` (used by the layout) are the only callers of `auth()`. A structure test fails if any file outside `lib/auth/` imports `auth` from `@/auth`. The helpers act on the state:
+
+  | State | Route (`requireUser`) | Page (`requirePageUser`) |
+  |---|---|---|
+  | `db_unavailable` | the usual classified 503 | the usual error page |
+  | `disabled` | 403 with code `disabled` | redirect to `/auth/end?reason=disabled` |
+  | `ended` | 401 | redirect to `/auth/end?reason=ended` |
+  | `ok`, non-admin, `USERS_ENABLED=0` | 503 maintenance | maintenance notice |
+
+- **`/auth/end` is a route handler.** It calls `signOut()`, which can clear the cookie in a route handler, then redirects to `/login?error=<reason>`. It accepts only the reasons it knows and otherwise uses `ended`. It reveals nothing and changes nothing except the caller's own cookie. It is on the public list, so it works whatever state the cookie is in.
+- **`proxy.ts` no longer redirects signed-in visitors away from `/login` or `/signup`.** With a cookie the proxy can't judge, that redirect and the page's redirect to `/auth/end` would bounce forever. The `/login` and `/signup` pages do that redirect themselves, using the helper, and only when the state is `ok`.
+- **Server actions that end a session** (`deleteAccount`, a confirmed sign-out) call `signOut()` themselves.
+- **`USERS_ENABLED=0`** makes the helpers refuse every non-admin with "The app is paused for maintenance. Your data is safe." This happens before any cap or Gemini call. Admins are unaffected.
+- **Disabling** sets `users.disabled_at` **and bumps `session_version`**, so re-enabling does not revive old sessions.
+  - An admin can't disable themselves; the condition is in the `WHERE` clause.
   - A disabled user who signs in sees "This account is disabled."
+- **Auth.js's own logger is replaced** (the `logger` option in `NextAuth({...})`). The default prints `err.stack`, and drizzle's error text contains `params: <values>`, which can include emails, hashes and invite ids. The replacement logs only the error class, the step and the SQLSTATE. Every database call in callbacks and auth actions goes through `dbCall` and is caught there.
 
 Rejected:
+- **Returning null from `jwt`** (revision 1). It doesn't clear the cookie and makes the pages bounce forever.
 - **Checking in `proxy.ts`.** It runs at the edge and has no database.
 - **Database sessions.** They need the adapter.
-- **Signing everyone out when the database is down.** It turns a short blip into everyone having to sign in again.
+- **Keeping a database-outage flag in the token.** It could stick after the outage, and safety would depend on every consumer checking it.
 
 ## 5. Limits and cost
 
-Every Gemini call (question, evaluation, model answer) uses a request against the provider's daily quota, so the shared limit counts **requests**. The limit people see, and the expensive call, is the **evaluation** (audio in), so the per-person limit counts evaluations. Decided by the orchestrator (owner's decision 5).
+Every Gemini call (question, evaluation, model answer) uses a request against the provider's daily quota, so the shared limit counts **requests**. The limit people see, and the expensive call, is the **evaluation** (audio in), so the per-person limit counts evaluations. This is approval item B.
 
 | Limit | Applies to | Counts | Env var | Default |
 |---|---|---|---|---|
 | Per-user daily requests | everyone, admin included | every Gemini request | `DAILY_REQUEST_CAP` (exists) | 40 (unchanged; this is "admin keeps the current cap") |
 | Per-user burst | everyone | every Gemini request, per clock minute | `BURST_REQUEST_CAP` (exists) | 6 (unchanged) |
 | Per-user daily evaluations | non-admin | `/api/evaluate` only | `USER_DAILY_EVAL_CAP` | 10 |
-| Global daily | non-admin, all users together | every Gemini request | `GLOBAL_DAILY_REQUEST_CAP` | 150 (about 60 marked answers plus their questions) |
-| Login, per email hash | anyone | each credentials attempt | none (constant) | 10 an hour |
-| Login, per IP hash | anyone | each credentials attempt | none | 30 an hour |
-| Sign-up, per IP hash | anyone | each invite check and each sign-up submission | none | 10 a day |
-| Email sends, per address hash | anyone | sign-up and reset emails | none | 3 an hour |
+| Global daily | non-admin, all users together | every Gemini request | `GLOBAL_DAILY_REQUEST_CAP` | 150 |
+| Login, per (email, IP) pair | anyone | each credentials attempt, including change-password | none (constant) | 10 an hour |
+| Login, per email | anyone | each credentials attempt | none | 50 an hour, deliberately looser, so a stranger can't easily lock you out |
+| Login, per IP | anyone | each credentials attempt | none | 30 an hour |
+| Sign-up, per IP | anyone | each invite check and each sign-up submission | none | 10 a day |
+| Reset requests, per IP | anyone | each `/reset` submission | none | 10 an hour |
+| Token submissions, per IP | anyone | each `/verify` and `/reset` token POST | none | 20 an hour |
+| Email sends, per address | anyone | sign-up and reset emails | none | 3 an hour |
 
-- **Admin requests are never counted against the global cap or blocked by it.** Admins also have no evaluation cap.
+- **Admin requests are never counted against the global cap or blocked by it.** Admins also have no evaluation cap. The role comes from the same request's database read.
 - **Set `GLOBAL_DAILY_REQUEST_CAP` below the model's free-tier requests per day, minus your own 40.** Only you can check that number.
 - **Order and atomicity.**
   - Each counter is a single `insert ... on conflict do update ... where used < cap` statement, as today.
   - `consumeDailyAllowance(userId, route, { role })` takes them in this order: per-user day, per-user evaluations (non-admin, evaluate only), burst, global (non-admin).
-  - A refusal refunds the earlier units, extending the existing burst refund.
+  - A refusal refunds the earlier units.
+  - **Each window start is computed once per call and passed as a literal** to both the consume and the refund, so a refusal at midnight can't refund the next day's bucket. This also fixes the existing day and burst pair.
   - `role` is optional and defaults to `'user'` (the strictest), so the existing cap-race tests compile and keep passing unchanged.
   - `CapResult.limit` gains `"evaluations"` and `"global"`.
 - **Messages.**
   - Evaluation limit: "You've used today's 10 marked answers. The limit resets at midnight UTC."
   - Global limit: "Today's shared limit has been reached. Please try again tomorrow." Neither message mentions other users.
-- **Where the counters live.** The per-user evaluation counter is a new `rate_window` value, `day_evaluate`, in `rate_buckets` (user-owned, so it cascades). Everything not owned by a user goes in one new table, `limit_buckets (scope text, key_hash text, window_start timestamptz, used int, PK (scope, key_hash, window_start))`:
-  - `scope` is one of `global_requests`, `login_account`, `login_ip`, `signup_ip` and `email_send`;
-  - `key_hash` is `'all'` for the global counter;
-  - the window length follows from the scope, in code.
+- **Where the counters live.** The per-user evaluation counter is a new `rate_window` value, `day_evaluate`, in `rate_buckets` (user-owned, so it cascades). Everything not owned by a user goes in one new table, `limit_buckets (scope text, key_hash text, window_start timestamptz, used int, PK (scope, key_hash, window_start))`.
+  - The scopes are `global_requests`, `login_pair`, `login_account`, `login_ip`, `signup_ip`, `reset_ip`, `token_ip` and `email_send`.
+  - The window length follows from the scope, in code.
+  - Each consume statement also deletes that scope's rows older than two windows, so the table prunes itself without a scheduled job.
 - **Hashing.** `key_hash` is `HMAC-SHA256(key, value)` with a key derived from `AUTH_SECRET` by HKDF, using the label `"limit-key-v1"`, so no new secret is needed.
   - A plain SHA-256 of an IPv4 address can be reversed by trying all 4 billion of them.
   - Emails are lower-cased first.
+  - **IPv6 addresses are grouped by their /64 prefix**, because one person usually has a whole /64.
   - A raw IP or email is never stored or logged.
-- **Client IP** is the first entry of `x-forwarded-for`, which Vercel sets, falling back to `x-real-ip`. Stage 3 confirms this on the deployment.
+- **Client IP** is the first entry of `x-forwarded-for`, which Vercel overwrites, falling back to `x-real-ip`. Stage 3 confirms this on the deployment.
+  - **If no IP can be found, every per-IP limit is skipped.** That is a deliberate fail-open. The per-email, per-pair and per-address limits still apply.
 
 Rejected:
 - **Counting only evaluations for the global cap.** Question generation uses quota too, so invited users could still drain the quota.
 - **Counting every request for the per-user 10.** A Part 1 session is about 8 requests, so 10 of them would be about one session a day.
 - **A sentinel "system" user** to keep a `user_id` on the global counter.
 - **Summing `rate_buckets` across users.** That is read-then-write, which is not atomic.
+- **A strict per-email login limit.** Anyone who knew your email could keep you locked out.
 
 ## 6. Privacy
 
 - **Account deletion** is a Settings action, `deleteAccount`.
-  - It runs `delete from users where id = $1`. Every table with `user_id` cascades (section 8).
-  - Invites the user created keep their row with `created_by` set to null. Their `signup_tokens` don't exist any more, because tokens are deleted when used.
+  - It is one statement: `delete from users where id = $1 and (role <> 'admin' or exists (select 1 from users where role = 'admin' and id <> $1 and disabled_at is null))`. Every FK that references `users` cascades, except `invites.created_by`, which is set to null. The last enabled admin therefore can't delete themselves, because the condition is in the `WHERE` clause.
+  - It also deletes every `signup_tokens` row with the account's `lower(email)`.
   - To confirm, you type the account email, compared case-insensitively.
-  - Deleting signs you out (on the next request the row is gone).
-  - **The last admin can't delete themselves from Settings.** The account would be gone with no way back except SQL.
-  - **A structure test enumerates the tables from the schema itself** (drizzle `getTableConfig` over every `PgTable` export, not a list written by hand). It fails if a table:
-    - has `user_id` without a cascading FK to `users.id`; or
-    - has no `user_id` and isn't on the section 9 exception list.
-  - A database test on `dev` adds a row to every user table, deletes the user, and expects zero rows left everywhere.
+  - It finishes with `signOut()`.
+  - **A structure test enumerates the schema itself** (drizzle `getTableConfig` over every `PgTable` export, not a list written by hand). It fails if:
+    - any FK that references `users.id` is not `CASCADE`, unless it is on the SET NULL allowlist (only `invites.created_by`);
+    - any table has no FK to `users` and is not on the section 9 exception list.
+  - A database test on `dev` adds a row to every user table, deletes the user, and expects zero rows left everywhere. It also checks the signup tokens for that email.
 - **Data export** is `GET /api/account/export`, authenticated, returning JSON as a download.
   - It includes: profile (email, created, role, sign-in providers with dates), sessions, answers, feedback, mistakes, vocab and `api_requests`.
   - It leaves out: `password_hash`, token hashes, `rate_buckets` and `limit_buckets`.
-  - A structure test checks that every table with `user_id` is either exported or on an explicit "not exported" list with a reason.
+  - A structure test checks that every table referencing `users` is either exported or on an explicit "not exported" list with a reason.
 - **Logs.**
-  - **They never contain:** emails, passwords, tokens, invite codes, raw IPs, transcripts, prompts or audio.
+  - **They never contain:** emails, passwords, tokens, invite codes, raw IPs, transcripts, prompts, audio, or drizzle's raw error text.
+  - **A problem already on `main`:** ten route branches put `error.message` in `detail` (for example `app/api/vocab/route.ts:118`). That breaks `lib/log.ts`'s own rule of "never raw provider text", and drizzle's message includes the query parameters. Stage 3 changes these to a fixed description, and a structure test bans `.message` from any `detail:` field.
   - The forbidden-word checks in `tests/structure/security.test.ts` are extended to the new auth modules.
-  - `lib/log.ts` keeps logging `users.id`. **This changes the prompt (needs approval):** the prompt asks for "a hashed id". A `users.id` is a random UUID with nothing personal in it, and it is what lets you find the matching database row when debugging. A keyed hash of it would hide nothing extra from someone who can already see the database.
+  - `lib/log.ts` keeps logging `users.id` (approval item C).
 - **`/privacy` and `/terms`** are plain-English drafts, each marked "Draft for review" at the top. They state:
   - transcripts and feedback are stored, and audio never is;
   - audio is sent to Google's Gemini API for marking;
   - scores are AI estimates, **not calibrated against official IELTS examiners**;
   - Pronunciation is only an indicator;
   - an admin can see your email, sign-in methods and dates, but never your answers or feedback;
+  - the admin's invite label;
   - how to export and delete your data.
 
   They make no claim of legal compliance.
@@ -252,20 +327,20 @@ Rejected:
 ## 7. Admin
 
 - **`users.role`** is an enum, `user` or `admin`, defaulting to `user`. The owner-link script makes the owner `admin`. There is no UI to promote someone.
-- **`/admin` is one page.** A `requireAdmin()` check runs on the page itself and in every admin action. The Nav entry is cosmetic.
+- **`/admin` is one page.** `requireAdmin()` runs on the page itself and in every admin action. The Nav entry is cosmetic.
 - **Invites:**
   - create, choosing the maximum uses, the expiry in days, and a label. The code is shown once.
   - list: label, created date, uses/max, expiry, and a status (active, expired, used up, revoked).
-  - revoke.
+  - revoke, and clear a label.
 - **Users:**
   - the total count;
   - a list with email, role, created date, last active date (the most recent `sessions.started_at` or `api_requests.created_at`, computed in SQL with no new column), providers, and disabled status;
-  - disable and enable, but never yourself.
-- **Never shown, anywhere:** another user's transcripts, feedback, mistakes or vocab. A structure test checks that `lib/db/admin.ts` doesn't import `answers`, `feedback`, `mistakes` or `vocabNotebook`.
+  - disable and enable through `setUserDisabled(adminId, targetId, disabled)`, with `where id = $target and id <> $admin`. Disabling also bumps `session_version`.
+- **Never shown, anywhere:** another user's transcripts, feedback, mistakes or vocab. A structure test checks that `lib/db/admin.ts` neither imports those tables nor names them (`answers`, `feedback`, `mistakes`, `vocab_notebook`) in SQL text.
 
 ## 8. Schema changes: migration `0008` (Stage 2, `dev` only)
 
-There is one migration, generated with `npm run db:generate` on top of `0007_overall_core`. It is additive and safe on populated tables (production has one user).
+There is one migration, generated with `npm run db:generate` on top of `0007_overall_core`. It is additive and safe on populated tables (production has one user), **except for the index swap (approval item D)**.
 
 | Change | Detail |
 |---|---|
@@ -278,27 +353,28 @@ There is one migration, generated with `npm run db:generate` on top of `0007_ove
 | `users` + `invite_id uuid` | nullable FK to `invites.id`, `SET NULL` |
 | new `accounts` | `id`, `user_id` (FK, CASCADE), `provider auth_provider`, `provider_account_id`, `created_at`. Unique `(provider, provider_account_id)` and unique `(user_id, provider)`. |
 | new `invites` | as in section 2. `created_by` is FK, SET NULL. Checks on `max_uses >= 1` and `used_count <= max_uses`. |
-| new `signup_tokens` | `id`, `token_hash` (unique), `email`, `invite_id` (FK, CASCADE), `expires_at`, `created_at`. Index on `expires_at` for pruning. |
+| new `signup_tokens` | `id`, `token_hash` (unique), `email`, `invite_id` (**NOT NULL**, FK CASCADE), `expires_at`, `created_at`. Indexes on `expires_at` and on `lower(email)`. |
 | new `password_reset_tokens` | `id`, `user_id` (FK, CASCADE), `token_hash` (unique), `expires_at`, `created_at` |
-| new `limit_buckets` | as in section 5. Index on `window_start`. |
-| `rate_window` + value `day_evaluate` | `ALTER TYPE ... ADD VALUE`, additive. Not used inside the migration itself. |
-| index swap on `users.email` | Create `users_verified_email_idx` UNIQUE on `lower(email) WHERE email_verified_at IS NOT NULL`, and a non-unique `users_email_lower_lookup_idx` on `lower(email)`. Then drop `users_email_lower_idx`. This drops an index rather than adding one, but it is safe: production's single row has a null `email_verified_at`. |
+| new `limit_buckets` | as in section 5. Index on `(scope, window_start)`. |
+| `rate_window` + value `day_evaluate` | `ALTER TYPE ... ADD VALUE`, additive. Not used inside the migration itself, which is fine inside a transaction on Postgres 12 and later. |
+| index swap on `users.email` | Create `users_verified_email_idx` UNIQUE on `lower(email) WHERE email_verified_at IS NOT NULL`, and a non-unique `users_email_lower_lookup_idx` on `lower(email)`. Then drop `users_email_lower_idx`. |
 
 - **`users.email` stays NOT NULL.** Credentials needs it, Google always sends one, and GitHub falls back to the primary address. An OAuth sign-up that has no email is refused with `no_email`.
 - **`ensureUser` stays in Stage 2,** so the app keeps working. Stage 3 moves `auth.ts` and the 17 call sites to the new functions, then deletes it.
 - **The existing database tests** insert users with only `email`. They keep working, because every new column is nullable or has a default.
+- `users.invite_id` and `invites.created_by` reference each other, both `SET NULL`. That is valid.
 
 ## 9. Hard-rule exceptions (to add to CLAUDE.md and the project-rules skill after approval)
 
-New rule text: "Every table that holds a user's data has `user_id` with `ON DELETE CASCADE`, and every query on it filters by `user_id`. The only tables without `user_id` are listed here, each with its reason. A structure test fails on any other."
+New rule text:
+
+> Every table that holds a user's data has `user_id` with `ON DELETE CASCADE`, and every query on such a table filters by `user_id`. Three tables have no `user_id`; they are listed here, each with its reason, and a structure test fails on any other. Identity and admin lookups (`lib/db/identity.ts`, `lib/db/admin.ts`, `lib/db/invites.ts`) read across users by nature. They return only identity or admin fields, never practice data, and each has its own structure test.
 
 | Table | Why there is no `user_id` | What protects it |
 |---|---|---|
 | `invites` | It belongs to the system. `created_by` records who made it and survives that admin's deletion as null. | Read and written only through `requireAdmin()` actions. Redemption works by id inside the CTE. |
-| `signup_tokens` | The user doesn't exist yet. | Deleted when used. Expired rows are pruned. It holds the email only until verification. |
-| `limit_buckets` | Global and pre-sign-in counters. | It holds only keyed hashes and counts, and nothing personal. |
-
-`lib/db/identity.ts`, `invites.ts` and `admin.ts` are not user-scoped in the "every export takes `userId`" sense. They get their own targeted structure tests instead of exemptions in the three existing `DATA_FILES`.
+| `signup_tokens` | The user doesn't exist yet. | Deleted when used. Every row for an email is deleted on sign-up and on account deletion. Expired rows are pruned when new ones are inserted. |
+| `limit_buckets` | Global and pre-sign-in counters. | It holds only keyed hashes and counts, nothing personal, and prunes itself. |
 
 ## 10. Tests
 
@@ -307,7 +383,7 @@ These three are replaced, with the owner's approval (decision 4). Each replaceme
 | Existing test | Replaced by |
 |---|---|
 | `tests/db/identity.test.ts:39-58` "a changed email gets a NEW, EMPTY row" (pins the weakness) | "an email change on GitHub resolves to the same user", plus "two providers with the same email never merge". The first test in the file (same email, any case, gives the same row) is kept while `ensureUser` exists. |
-| `tests/unit/allowlist.test.ts` | `tests/unit/decide-sign-in.test.ts`. It keeps every fail-closed case, and adds: existing account, new account with a valid invite, new account without one, closed mode, `open` treated as closed, missing mode, disabled user, unverified credentials email, email conflict (verified and unverified provider), and no email. |
+| `tests/unit/allowlist.test.ts` | `tests/unit/decide-sign-in.test.ts`. It keeps every fail-closed case, and adds: existing account, new account with a valid invite, new account without one, closed mode, `open` treated as closed, missing mode, disabled user, unverified credentials email, the Google `email_in_use` conflict, GitHub never compared, and no email. |
 | `tests/structure/security.test.ts:283-291` (auth.ts calls `decideSignIn` from `lib/allowlist`) | "auth.ts routes the sign-in decision through `lib/auth/decide-sign-in` and returns its verdict". |
 
 New tests, by stage:
@@ -316,14 +392,24 @@ New tests, by stage:
   - identity resolution;
   - the invite race at the last slot;
   - a failed account insert does not use up the invite;
-  - token single-use.
+  - token single-use;
+  - the last-admin delete guard;
+  - `setUserDisabled` refusing the acting admin.
 - **Stage 3:**
   - the explicit public-route allowlist for pages, routes and server actions. The blanket skip of `app/api/auth/**` is narrowed to the Auth.js handler file;
+  - `auth` imported only in `lib/auth/`;
+  - only the CTE inserts into `users`;
+  - a missing `sv` counts as 0;
+  - each session state maps to the right response;
   - password hashing round-trip and parameter parsing;
   - the dummy-hash path;
-  - the extended log-word bans.
+  - a custom Auth.js `logger` exists;
+  - no `.message` in a `detail:` field;
+  - the extended log-word bans;
+  - an unknown `?error=` code renders the default message;
+  - `/verify` refuses in closed mode.
 - **Stage 4:**
-  - cap order and refunds;
+  - cap order and refunds, including at a window boundary;
   - admin bypasses the global cap;
   - parallel requests at the last global slot;
   - disabled within one request;
@@ -348,12 +434,12 @@ findCredentialsUser(email: string):
   Promise<{ userId: string; passwordHash: string; disabledAt: Date | null } | null>;
 createUserWithAccount(input: {
   provider: Provider; providerAccountId: string | "self"; // "self" = use the new users.id (credentials)
-  email: string; emailVerified: boolean; inviteId: string | null; passwordHash: string | null;
-}): Promise<{ userId: string } | { error: "invite_unavailable" | "account_exists" }>;
+  email: string; emailVerified: boolean; inviteId: string; passwordHash: string | null;
+}): Promise<{ userId: string } | { error: "invite_unavailable" | "account_exists" | "email_in_use" }>;
 linkAccount(userId: string, provider: Provider, providerAccountId: string):
   Promise<"linked" | "already_linked" | "linked_elsewhere" | "provider_taken">;
 listAccounts(userId: string): Promise<Array<{ provider: Provider; createdAt: Date }>>;
-setPassword(userId: string, passwordHash: string): Promise<void>; // bumps session_version
+setPassword(userId: string, passwordHash: string): Promise<{ sessionVersion: number }>; // bumps it
 markNoticeSeen(userId: string): Promise<void>;
 
 // invites.ts
@@ -361,10 +447,12 @@ createInvite(adminId: string, i: { codeHash: string; maxUses: number; expiresAt:
 checkInvite(codeHash: string): Promise<{ inviteId: string } | null>;   // valid now; does not redeem
 listInvites(): Promise<InviteRow[]>;
 revokeInvite(inviteId: string): Promise<boolean>;
+clearInviteLabel(inviteId: string): Promise<boolean>;
 
 // tokens.ts
-createSignupToken(t: { tokenHash: string; email: string; inviteId: string | null; expiresAt: Date }): Promise<void>;
-consumeSignupToken(tokenHash: string): Promise<{ email: string; inviteId: string | null } | null>;
+createSignupToken(t: { tokenHash: string; email: string; inviteId: string; expiresAt: Date }): Promise<void>; // prunes expired
+consumeSignupToken(tokenHash: string): Promise<{ email: string; inviteId: string } | null>;
+deleteSignupTokensForEmail(email: string): Promise<void>;
 createResetToken(userId: string, tokenHash: string, expiresAt: Date): Promise<void>;
 consumeResetToken(tokenHash: string): Promise<{ userId: string } | null>;
 
@@ -375,47 +463,50 @@ consumeLimit(scope: LimitScope, keyHash: string, cap: number): Promise<boolean>;
 // admin.ts
 countUsers(): Promise<number>;
 listUsersForAdmin(): Promise<AdminUserRow[]>; // email, role, created, lastActive, providers, disabledAt
-setUserDisabled(targetUserId: string, disabled: boolean): Promise<boolean>;
+setUserDisabled(adminId: string, targetUserId: string, disabled: boolean): Promise<boolean>;
 
 // account.ts
-deleteAccount(userId: string): Promise<void>;
+deleteAccount(userId: string): Promise<"deleted" | "last_admin">;
 exportAccount(userId: string): Promise<AccountExport>;
 ```
 
-**auth-builder, `lib/auth/`:**
+**auth-builder, `lib/auth/`.** These are the only callers of `auth()`.
 
 ```ts
+type SessionState = "ok" | "ended" | "disabled" | "db_unavailable";
 type CurrentUser = { id: string; role: "user" | "admin"; email: string };
 requireUser(log: RequestLog): Promise<{ ok: true; user: CurrentUser } | { ok: false; response: Response }>; // routes
-requirePageUser(): Promise<CurrentUser>;   // pages: redirect("/login") or render maintenance
+requirePageUser(): Promise<CurrentUser>;   // pages: redirect to /auth/end?reason=… or render maintenance
 requireAdmin(...): same shapes, role === "admin"
+getViewer(): Promise<{ signedIn: boolean; isAdmin: boolean }>; // layout and Nav only
 decideSignIn(input: SignInInput): SignInDecision;      // pure, fails closed
 signupMode(): "closed" | "invite";
 hashPassword(pw: string): Promise<string>; verifyPassword(pw: string, stored: string): Promise<boolean>;
-keyHash(scope: string, value: string): string;         // HMAC, HKDF(AUTH_SECRET)
-seal/open helpers for the invite and link_intent cookies
+keyHash(scope: string, value: string): string;         // HMAC, HKDF(AUTH_SECRET, "limit-key-v1")
+seal(purpose: "invite" | "link", payload): string; open(purpose, value): payload | null;
 interface EmailSender { send(m: { to: string; subject: string; text: string }): Promise<void> }
-clientIp(headers: Headers): string | null;
+clientIp(headers: Headers): string | null;             // IPv6 grouped by /64
 ```
 
-**Error codes** shown on `/login?error=` and `/signup?error=`, with their text in `lib/auth/messages.ts`, shared by both sides:
+**Error codes** shown on `/login?error=` and `/signup?error=`, with their text in `lib/auth/messages.ts`, shared by both sides. **Only these keys are ever rendered**; an unknown value shows the `credentials` text.
 
 - `credentials`
 - `disabled`
+- `ended`
 - `invite_required`
 - `invite_invalid`
 - `signup_closed`
 - `email_in_use`
-- `signup_refused`
 - `no_email`
-- `rate_limited`, used only where it reveals nothing; login uses `credentials` instead
 - `maintenance`
 
 **Routes and pages:**
 
 | Path | Public | Logic owner | Markup owner |
 |---|---|---|---|
-| `/login`, `/signup`, `/verify`, `/reset` | yes. `/login` and `/signup` redirect a signed-in visitor to `/`. | auth-builder (`actions.ts` in each folder) | ui-builder |
+| `/login`, `/signup` | yes. The page itself sends a visitor whose state is `ok` to `/`; the proxy doesn't. | auth-builder (`actions.ts` in each folder) | ui-builder |
+| `/verify`, `/reset` | yes, with `no-store` | auth-builder | ui-builder |
+| `/auth/end` | yes (it only clears the caller's own cookie) | auth-builder | none |
 | `/privacy`, `/terms` | yes. They show the nav only to a signed-in visitor. | none | ui-builder |
 | `/api/auth/[...nextauth]` | yes (Auth.js) | auth-builder | none |
 | `/api/health` | yes | unchanged | none |
@@ -424,7 +515,7 @@ clientIp(headers: Headers): string | null;
 | `/api/account/export` | no | auth-builder | none |
 | every other path | no | unchanged | unchanged |
 
-**Nav:** `app/layout.tsx` reads the session (auth-builder) and passes `isAdmin` and `signedIn` to `<Nav>` (ui-builder).
+**Nav:** `app/layout.tsx` calls `getViewer()` (auth-builder) and passes `isAdmin` and `signedIn` to `<Nav>` (ui-builder).
 
 ## 12. Env vars (names only; values are set by the owner)
 
@@ -443,15 +534,19 @@ clientIp(headers: Headers): string | null;
 
 auth-builder also takes the following, by owner's decision 9:
 - the user-resolution lines in the 17 route and page call sites;
+- the sanitising of `detail:` in those routes;
 - the session read in `app/layout.tsx`;
 - `actions.ts` files under `app/settings/` and `app/admin/`;
+- `app/auth/end/`;
 - `app/api/account/`.
 
 ui-builder keeps all markup and styles in those folders.
 
-## 14. Deploy ordering that must not be skipped (expanded in Stage 6)
+## 14. Deploy ordering and rollback (expanded in Stage 6)
 
-The owner-link script must be run and verified against production **before** the Stage 3 code is merged. Otherwise your next sign-in is a "new account in closed mode" and is refused. Recovery would then be the SQL in `DEPLOY.md`. The order is: snapshot, migrate, link and verify, set env vars, merge.
+- **The owner-link script must be run and verified against production before the Stage 3 code is merged.** Otherwise your next sign-in is a "new account in closed mode" and is refused. Recovery would then be the SQL in `DEPLOY.md`.
+- The order is: snapshot, migrate, link and verify (dry run), set env vars, merge, sign in.
+- **Rollback after Stage 3 is the kill switches, not a code revert to pre-Stage-3 `main`** (approval item E).
 
 ## 15. Not in scope (recorded)
 
