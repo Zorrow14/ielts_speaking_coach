@@ -1,0 +1,252 @@
+/**
+ * Account deletion (the last-admin guard, cascade coverage) and
+ * setUserDisabled. Skips without DATABASE_URL; disposable branch only.
+ */
+import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
+import { after, describe, it } from "node:test";
+import { getTableConfig, type PgTable } from "drizzle-orm/pg-core";
+import { is, sql } from "drizzle-orm";
+import { PgTable as PgTableClass } from "drizzle-orm/pg-core";
+import { getDb } from "../../lib/db";
+import * as schema from "../../lib/db/schema";
+import { deleteAccount, AccountDeleteContention } from "../../lib/db/account";
+import { setUserDisabled } from "../../lib/db/admin";
+import { loadSessionUser } from "../../lib/db/identity";
+import { createResetToken, createSignupToken } from "../../lib/db/tokens";
+import { addVocab } from "../../lib/db/vocab";
+import { consumeDailyAllowance } from "../../lib/rate-limit";
+import { createTracker, seedAnswer, skip } from "./helpers";
+
+const t = createTracker();
+after(async () => {
+  await t.cleanup();
+});
+
+/**
+ * Demotes the admins earlier tests left behind (ours only), then counts enabled
+ * admins that are not ours. Their existence changes the guard's answer.
+ */
+async function foreignAdmins(): Promise<number> {
+  const ours = t.userIds.length > 0 ? t.userIds : [randomUUID()];
+  const list = sql.raw(`array[${ours.map((i) => `'${i}'::uuid`).join(",")}]`);
+  await getDb().execute(sql`update users set role = 'user' where id = any(${list})`);
+  const r = await getDb().execute(sql`
+    select count(*)::int n from users
+    where role = 'admin' and disabled_at is null
+      and id <> all(${list})
+  `);
+  return Number((r.rows[0] as { n: number }).n);
+}
+
+const exists = async (id: string) =>
+  Number(
+    ((await getDb().execute(sql`select count(*)::int n from users where id = ${id}`)).rows[0] as {
+      n: number;
+    }).n,
+  ) === 1;
+
+describe("deleteAccount", { skip }, () => {
+  it("deletes an ordinary user, and reports an already-deleted user as deleted", async () => {
+    const u = await t.user({ label: "del" });
+    assert.equal(await deleteAccount(u), "deleted");
+    assert.equal(await exists(u), false);
+    assert.equal(await deleteAccount(u), "deleted", "idempotent");
+    assert.equal(await deleteAccount(randomUUID()), "deleted");
+  });
+
+  it("deleting one user leaves another user's data alone", async () => {
+    const a = await t.user({ label: "keep-a" });
+    const b = await t.user({ label: "gone-b" });
+    await seedAnswer(a);
+    await seedAnswer(b);
+    await addVocab(a, { phrase: "mine" });
+
+    assert.equal(await deleteAccount(b), "deleted");
+    const left = await getDb().execute(sql`
+      select (select count(*) from answers where user_id = ${a})::int as answers,
+             (select count(*) from vocab_notebook where user_id = ${a})::int as vocab,
+             (select count(*) from answers where user_id = ${b})::int as theirs
+    `);
+    assert.deepEqual(left.rows[0], { answers: 1, vocab: 1, theirs: 0 });
+  });
+
+  it("the last enabled admin cannot delete themselves; a second admin changes that", async (ctx) => {
+    if ((await foreignAdmins()) > 0) {
+      ctx.skip("the dev branch has another enabled admin, so 'last admin' cannot be staged");
+      return;
+    }
+    const a1 = await t.user({ label: "admin1", role: "admin" });
+    assert.equal(await deleteAccount(a1), "last_admin");
+    assert.ok(await exists(a1), "the row is still there");
+
+    const a2 = await t.user({ label: "admin2", role: "admin" });
+    assert.equal(await deleteAccount(a1), "deleted", "another admin exists");
+    assert.equal(await deleteAccount(a2), "last_admin", "and now a2 is the last");
+    assert.ok(await exists(a2));
+  });
+
+  it("a disabled admin does not count as another admin", async (ctx) => {
+    if ((await foreignAdmins()) > 0) {
+      ctx.skip("the dev branch has another enabled admin");
+      return;
+    }
+    const a1 = await t.user({ label: "admin-a", role: "admin" });
+    const a2 = await t.user({ label: "admin-b", role: "admin" });
+    assert.equal(await setUserDisabled(a1, a2, true), true);
+    assert.equal(await deleteAccount(a1), "last_admin");
+    assert.ok(await exists(a1));
+  });
+
+  it("two admins deleting themselves at once never leave zero admins", async (ctx) => {
+    if ((await foreignAdmins()) > 0) {
+      ctx.skip("the dev branch has another enabled admin");
+      return;
+    }
+    const a1 = await t.user({ label: "race-a", role: "admin" });
+    const a2 = await t.user({ label: "race-b", role: "admin" });
+    const settled = await Promise.allSettled([deleteAccount(a1), deleteAccount(a2)]);
+
+    for (const s of settled) {
+      if (s.status === "rejected") {
+        assert.ok(
+          s.reason instanceof AccountDeleteContention,
+          "a deadlock is surfaced as retryable, never as a success",
+        );
+        assert.equal(s.reason.code, "40P01");
+      }
+    }
+    const deleted = settled.filter((s) => s.status === "fulfilled" && s.value === "deleted");
+    assert.ok(deleted.length <= 1, "at most one admin may be deleted");
+    assert.ok((await exists(a1)) || (await exists(a2)), "an admin remains");
+  });
+
+  it("removes signup tokens for a VERIFIED email only, and sets invites.created_by to null", async () => {
+    const verifiedEmail = `v-${randomUUID()}@example.test`;
+    const unverifiedEmail = `u-${randomUUID()}@example.test`;
+    const verified = await t.user({ email: verifiedEmail, verified: true });
+    const unverified = await t.user({ email: unverifiedEmail, verified: false });
+    const invite = await t.invite();
+    const tokenCount = async (email: string) =>
+      Number(
+        (
+          (await getDb().execute(sql`select count(*)::int n from signup_tokens where lower(email) = ${email}`))
+            .rows[0] as { n: number }
+        ).n,
+      );
+    for (const email of [verifiedEmail, unverifiedEmail]) {
+      await createSignupToken({
+        tokenHash: `st-${randomUUID()}`,
+        email,
+        inviteId: invite.id,
+        expiresAt: new Date(Date.now() + 3_600_000),
+      });
+    }
+
+    assert.equal(await deleteAccount(verified), "deleted");
+    assert.equal(await tokenCount(verifiedEmail), 0, "verified: pending sign-ups go");
+    assert.equal(await deleteAccount(unverified), "deleted");
+    assert.equal(
+      await tokenCount(unverifiedEmail),
+      1,
+      "unverified: the address may be someone else's pending sign-up, so it stays",
+    );
+
+    const maker = await t.user({ label: "maker" });
+    const own = await (async () => {
+      const { createInvite } = await import("../../lib/db/invites");
+      const made = await createInvite(maker, {
+        codeHash: `test-${randomUUID()}`,
+        maxUses: 1,
+        expiresAt: new Date(Date.now() + 3_600_000),
+        label: null,
+      });
+      t.inviteIds.push(made.id);
+      return made.id;
+    })();
+    assert.equal(await deleteAccount(maker), "deleted");
+    const row = await getDb().execute(sql`select created_by from invites where id = ${own}`);
+    assert.deepEqual(row.rows[0], { created_by: null }, "the invite outlives its creator");
+  });
+
+  it("leaves no row anywhere: a row in every user table, delete, count zero", async () => {
+    const userId = await t.user({ label: "everything" });
+    await seedAnswer(userId);
+    await addVocab(userId, { phrase: "x" });
+    await createResetToken(userId, `rt-${randomUUID()}`, new Date(Date.now() + 3_600_000));
+    process.env.BURST_REQUEST_CAP = "1000";
+    await consumeDailyAllowance(userId, "question"); // api_requests + rate_buckets
+    delete process.env.BURST_REQUEST_CAP;
+    await getDb().execute(sql`
+      insert into accounts (user_id, provider, provider_account_id)
+      values (${userId}, 'github', ${`gh-${randomUUID()}`})
+    `);
+
+    // Every table with a user_id column, discovered from the schema itself.
+    const tables = (Object.values(schema) as unknown[])
+      .filter((value): value is PgTable => is(value, PgTableClass))
+      .map((table) => getTableConfig(table))
+      .filter((cfg) => cfg.columns.some((c) => c.name === "user_id"));
+    assert.ok(tables.length >= 9, `found only ${tables.length} user tables`);
+
+    const countAll = async () => {
+      let total = 0;
+      const perTable: Record<string, number> = {};
+      for (const cfg of tables) {
+        const r = await getDb().execute(
+          sql.raw(`select count(*)::int n from "${cfg.name}" where user_id = '${userId}'`),
+        );
+        perTable[cfg.name] = Number((r.rows[0] as { n: number }).n);
+        total += perTable[cfg.name];
+      }
+      return { total, perTable };
+    };
+    const before = await countAll();
+    for (const cfg of tables) {
+      assert.ok(before.perTable[cfg.name] > 0, `the test must put a row in ${cfg.name}`);
+    }
+
+    assert.equal(await deleteAccount(userId), "deleted");
+    const after = await countAll();
+    assert.equal(after.total, 0, JSON.stringify(after.perTable));
+  });
+});
+
+describe("setUserDisabled", { skip }, () => {
+  it("disables a target, bumps session_version, and enabling bumps it again", async () => {
+    const admin = await t.user({ label: "adm", role: "admin" });
+    const target = await t.user({ label: "tgt" });
+
+    assert.equal(await setUserDisabled(admin, target, true), true);
+    const off = await loadSessionUser(target);
+    assert.ok(off?.disabledAt);
+    assert.equal(off.sessionVersion, 1);
+
+    assert.equal(await setUserDisabled(admin, target, false), true);
+    const on = await loadSessionUser(target);
+    assert.equal(on?.disabledAt, null);
+    assert.equal(on?.sessionVersion, 2, "re-enabling does not revive old sessions");
+  });
+
+  it("refuses the acting admin, changing nothing", async () => {
+    const admin = await t.user({ label: "self", role: "admin" });
+    assert.equal(await setUserDisabled(admin, admin, true), false);
+    const after = await loadSessionUser(admin);
+    assert.equal(after?.disabledAt, null);
+    assert.equal(after?.sessionVersion, 0);
+  });
+
+  it("refuses an actor who is not an enabled admin, and a missing target", async () => {
+    const plain = await t.user({ label: "plain" });
+    const target = await t.user({ label: "victim" });
+    assert.equal(await setUserDisabled(plain, target, true), false);
+    assert.equal((await loadSessionUser(target))?.disabledAt, null);
+
+    const admin = await t.user({ label: "adm2", role: "admin" });
+    assert.equal(await setUserDisabled(admin, randomUUID(), true), false);
+
+    const other = await t.user({ label: "adm3", role: "admin" });
+    await setUserDisabled(admin, other, true);
+    assert.equal(await setUserDisabled(other, target, true), false, "a disabled admin cannot act");
+  });
+});

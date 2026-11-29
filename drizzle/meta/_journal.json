@@ -57,6 +57,13 @@
       "when": 1795891254641,
       "tag": "0007_overall_core",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1795981338083,
+      "tag": "0008_public_firedrake",
+      "breakpoints": true
     }
   ]
 }

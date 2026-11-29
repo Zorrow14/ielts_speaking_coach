@@ -101,7 +101,11 @@ export async function addVocab(
       phrase: input.phrase.trim(),
       meaning: input.meaning?.trim() || null,
       example: input.example?.trim() || null,
-      sourceAnswerId: input.sourceAnswerId ?? null,
+      // Ownership in SQL: a source answer that is not this user's is stored
+      // as null (a manual entry) rather than pointing at someone else's row.
+      sourceAnswerId: input.sourceAnswerId
+        ? sql`(select id from answers where id = ${input.sourceAnswerId}::uuid and user_id = ${userId}::uuid)`
+        : null,
       // Due immediately, so a new phrase turns up in the first review round.
       nextReview: new Date(),
       intervalDays: 0,
