@@ -43,6 +43,10 @@ describe("admin form parsing", () => {
     assert.deepEqual(parseLabel("a".repeat(61)), { ok: false });
     assert.deepEqual(parseLabel("a\nb"), { ok: false });
     assert.deepEqual(parseLabel(["x"]), { ok: false });
+    for (const bad of ["", "", "​", "‏", " ", " ", "‮", "⁦", "⁩", "﻿", ""]) {
+      assert.deepEqual(parseLabel(`a${bad}b`), { ok: false }, `rejects U+${bad.charCodeAt(0).toString(16)}`);
+    }
+    assert.deepEqual(parseLabel("Zoë é 日本"), { ok: true, label: "Zoë é 日本" });
   });
 
   it("invite form: defaults, valid values, and refusals", () => {
