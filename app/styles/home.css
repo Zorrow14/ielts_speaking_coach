@@ -272,9 +272,38 @@
     font-size: var(--text-xs);
   }
 
+  .login__note a {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
   .login__footnote {
     max-width: 26rem;
     text-align: center;
     font-size: var(--text-xs);
+  }
+
+  /* Stacked provider buttons, the stacked form, and the link row beneath. */
+  .auth-providers,
+  .auth-form,
+  .auth-links,
+  .auth-messages {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .auth-form {
+    gap: var(--space-4);
+  }
+
+  .auth-links {
+    align-items: stretch;
+    gap: var(--space-1);
+  }
+
+  .auth-links .button {
+    justify-content: center;
+    text-align: center;
   }
 }

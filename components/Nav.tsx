@@ -5,7 +5,7 @@
  *
  *   Phones (< 48rem): a bottom tab bar - Home, Practise, History, Progress,
  *   More. Thumbs reach the bottom of the screen, not the top. "More" opens a
- *   sheet with Mistakes, Vocabulary, Weekly, the theme switch and sign-out.
+ *   sheet with Mistakes, Vocabulary, Weekly, Settings, the theme switch and sign-out.
  *
  *   Wider screens: a left sidebar with every destination, the theme switch
  *   and sign-out.
@@ -17,7 +17,8 @@
  * inside it, Escape closes it, and focus returns to the More button on close,
  * all from the browser rather than hand-written code.
  *
- * Hidden on /login, where there is nothing to navigate to yet.
+ * Hidden on the public pages (sign-in, sign-up, password reset, privacy,
+ * terms) while signed out, where there is nothing to navigate to yet.
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -36,16 +37,38 @@ const PROGRESS: Destination = { href: "/progress", label: "Progress", icon: "cha
 const MISTAKES: Destination = { href: "/mistakes", label: "Mistakes", icon: "target" };
 const VOCAB: Destination = { href: "/vocab", label: "Vocabulary", icon: "book" };
 const WEEKLY: Destination = { href: "/weekly", label: "Weekly report", icon: "calendar" };
+const SETTINGS: Destination = { href: "/settings", label: "Settings", icon: "sliders" };
+const ADMIN: Destination = { href: "/admin", label: "Admin", icon: "shield" };
 
 /** What the "More" sheet holds; the More tab is active on any of these. */
 const MORE = [MISTAKES, VOCAB, WEEKLY];
+
+/** Pages a signed-out visitor can see; the nav has nowhere to take them. */
+const PUBLIC_PATHS = [
+  "/login",
+  "/signup",
+  "/verify",
+  "/reset",
+  "/reset/confirm",
+  "/privacy",
+  "/terms",
+];
 
 function isActive(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export default function Nav({ initialTheme }: { initialTheme: ThemeChoice }) {
+export default function Nav({
+  initialTheme,
+  signedIn,
+  isAdmin,
+}: {
+  initialTheme: ThemeChoice;
+  signedIn: boolean;
+  /** Shows the Admin entry. Cosmetic only: /admin checks the role itself. */
+  isAdmin: boolean;
+}) {
   const pathname = usePathname();
   const sheetRef = useRef<HTMLDialogElement>(null);
   const [theme, setTheme] = useThemeChoice(initialTheme);
@@ -56,9 +79,10 @@ export default function Nav({ initialTheme }: { initialTheme: ThemeChoice }) {
     sheetRef.current?.close();
   }, [pathname]);
 
-  if (pathname === "/login") return null;
+  if (!signedIn && PUBLIC_PATHS.includes(pathname)) return null;
 
-  const moreActive = MORE.some((item) => isActive(pathname, item.href));
+  const moreItems = isAdmin ? [...MORE, SETTINGS, ADMIN] : [...MORE, SETTINGS];
+  const moreActive = moreItems.some((item) => isActive(pathname, item.href));
 
   const link = (item: Destination) => {
     const active = isActive(pathname, item.href);
@@ -115,11 +139,15 @@ export default function Nav({ initialTheme }: { initialTheme: ThemeChoice }) {
         <div>
           <p className="nav__group-label">Review</p>
           <ul className="nav__list">
-            {[HISTORY, PROGRESS, MISTAKES, VOCAB, WEEKLY].map(link)}
+            {(isAdmin
+              ? [HISTORY, PROGRESS, MISTAKES, VOCAB, WEEKLY, ADMIN]
+              : [HISTORY, PROGRESS, MISTAKES, VOCAB, WEEKLY]
+            ).map(link)}
           </ul>
         </div>
 
         <div className="nav__footer">
+          <ul className="nav__list">{link(SETTINGS)}</ul>
           <ThemeToggle value={theme} onChange={setTheme} idPrefix="sidebar" />
           {signOut}
         </div>
@@ -166,7 +194,7 @@ export default function Nav({ initialTheme }: { initialTheme: ThemeChoice }) {
             </button>
           </div>
 
-          <ul className="more-sheet__list">{MORE.map(link)}</ul>
+          <ul className="more-sheet__list">{moreItems.map(link)}</ul>
 
           <div className="more-sheet__section">
             <p className="nav__group-label">Theme</p>

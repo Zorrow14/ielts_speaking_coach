@@ -2,6 +2,7 @@ import type { Metadata, Viewport } from "next";
 import { Geist, Geist_Mono, Source_Serif_4 } from "next/font/google";
 import { cookies } from "next/headers";
 import Nav from "@/components/Nav";
+import { getViewer } from "@/lib/auth/session";
 import {
   THEME_COLORS,
   THEME_COOKIE,
@@ -88,6 +89,9 @@ export default async function RootLayout({
   children: React.ReactNode;
 }) {
   const choice = parseThemeChoice((await cookies()).get(THEME_COOKIE)?.value);
+  // The one session read in the layout. Never throws: on any doubt the
+  // visitor is treated as signed out, and each page still guards itself.
+  const { signedIn, isAdmin } = await getViewer();
 
   return (
     <html
@@ -97,7 +101,7 @@ export default async function RootLayout({
     >
       <body>
         <div className="app">
-          <Nav initialTheme={choice} />
+          <Nav initialTheme={choice} signedIn={signedIn} isAdmin={isAdmin} />
           <div className="app__content">{children}</div>
         </div>
       </body>

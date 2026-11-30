@@ -5,10 +5,9 @@
  */
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { auth } from "@/auth";
+import { requirePageUser } from "@/lib/auth/session";
 import ResultCard from "@/components/ResultCard";
 import { getAnswerDetail } from "@/lib/db/queries";
-import { ensureUser } from "@/lib/db/users";
 import { DATE_TIME_FORMAT } from "@/lib/time";
 
 export default async function AnswerPage({
@@ -17,16 +16,7 @@ export default async function AnswerPage({
   params: Promise<{ answerId: string }>;
 }) {
   const { answerId } = await params;
-  const session = await auth();
-  const email = session?.user?.email;
-  if (!email) {
-    return (
-      <main className="shell">
-        <p className="alert">You need to sign in to see this answer.</p>
-      </main>
-    );
-  }
-  const userId = session.user.id ?? (await ensureUser(email));
+  const userId = (await requirePageUser()).id;
 
   // Filtered by user_id, so another user's answer id is simply not found.
   const data = await getAnswerDetail(answerId, userId);

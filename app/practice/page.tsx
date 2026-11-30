@@ -1,4 +1,7 @@
 import Link from "next/link";
+import FirstRunNotice from "@/components/FirstRunNotice";
+import { firstRunNoticeNeeded } from "@/lib/auth/first-run";
+import { requirePageUser } from "@/lib/auth/session";
 
 export const metadata = { title: "Practise | IELTS Speaking Coach" };
 
@@ -23,9 +26,12 @@ const PARTS = [
   },
 ] as const;
 
-export default function PracticeIndex() {
+export default async function PracticeIndex() {
+  const user = await requirePageUser();
+  const showNotice = await firstRunNoticeNeeded(user.id);
   return (
     <main className="shell">
+      {showNotice ? <FirstRunNotice returnTo="/practice" /> : null}
       <header className="shell__header">
         <p className="eyebrow">Speaking practice</p>
         <h1>Choose a part</h1>

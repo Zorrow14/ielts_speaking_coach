@@ -24,6 +24,9 @@ into a chat, a commit, an issue, or a log.
 | `GEMINI_MODEL` | Model id | Currently `gemini-3.5-flash-lite`. See CLAUDE.md for why, and `npm run calibrate` before changing it. |
 | `DAILY_REQUEST_CAP` | Optional, default 40 | Combined daily cap across `/api/question`, `/api/evaluate` and `/api/model-answer`, per UTC day. |
 | `BURST_REQUEST_CAP` | Optional, default 6 | Requests allowed per clock minute. Stops a stuck retry burning the day's allowance. |
+| `USER_DAILY_EVAL_CAP` | Optional, default 10 (`multi-user` branch only) | Marked answers per non-admin user per UTC day. `0` closes it for non-admins. Admins exempt. |
+| `GLOBAL_DAILY_EVAL_CAP` | Optional, default 60 (`multi-user` branch only) | Marked answers per UTC day across all non-admin users. `0` closes it. |
+| `GLOBAL_DAILY_REQUEST_CAP` | Optional, default 150 (`multi-user` branch only) | Every Gemini request per UTC day across all non-admin users. Set it below the model's free-tier daily quota minus your own 40. `0` closes it. |
 
 `AUTH_URL` is only needed if Vercel's inferred URL is wrong; normally leave it
 unset.
@@ -428,3 +431,474 @@ the whole production branch for one row.
 - **Neon free tier**: one project, a short history window (6 hours on this
   project; check Project settings → Storage), and branches that expire after
   30 days unless you clear the TTL.
+
+---
+
+## 9. Multi-user rollout (Stages 2 to 6)
+
+**Status: written down, not run.** Nothing in this section has been executed
+against production. Production is still on `main`, 8/8 migrations
+(`0000`-`0007`), single user. The `multi-user` branch adds migration `0008`,
+sign-in by Google, GitHub or email and password, invite-only sign-up, caps,
+Settings, admin, export and deletion. Design: [`MULTI_USER.md`](MULTI_USER.md),
+especially sections 1, 5, 12 and 14.
+
+**Do the steps in order and stop at the first failed check.** Steps 1 to 3 touch
+only the database and change nothing a visitor can see. Step 5 is the merge.
+
+Conventions in this section:
+
+- Commands are PowerShell, run from the root of the **`multi-user` checkout**
+  (`git branch --show-current` prints `multi-user`; that checkout contains
+  `0008`, `main` does not).
+- Never paste a connection string into a chat, an issue, a command line or a
+  `Read-Host` label. Use the masked prompt below.
+- **Vercel environment changes take effect only in a new deployment.** After
+  adding, editing or deleting any variable, redeploy (Vercel → Deployments → the
+  latest → **...** → **Redeploy**). That applies to step 5, step 7 and the
+  rollback.
+
+The masked prompt, used in steps 2 and 3 (it is the same method as section 4).
+Open one PowerShell window for both steps and close it, or run the last line,
+when you are done:
+
+```powershell
+$s = Read-Host "Production connection string" -AsSecureString
+$env:DATABASE_URL = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
+  [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
+
+# ... the commands of steps 2 and 3 ...
+
+Remove-Item Env:\DATABASE_URL
+```
+
+`drizzle.config.ts` and `scripts/link-owner-account.mts` both load
+`.env.local` with `process.loadEnvFile`, which never overwrites a variable that
+is already set, so the shell value wins over `.env.local` (which points at
+`dev`). The converse is the trap: a `DATABASE_URL` that is exported but
+**empty** also wins, and the commands then fail. If one does, run
+`Remove-Item Env:\DATABASE_URL` and set it again with the prompt.
+
+### Step 1. Snapshot production
+
+The point-in-time restore window on this project is **6 hours**
+(`history_retention_seconds = 21600`). A branch you create now is the only real
+safety net for anything you notice later than that.
+
+1. Neon console → **Branches** → `production` → **Create branch** (from the
+   current state, not a past point).
+2. Name it `before-0008-multi-user`. Leave the expiry off, or set it well past
+   the end of this rollout.
+
+**Check:** `before-0008-multi-user` appears in the branch list, with `production`
+as its parent. If the create button is greyed out, you are on the wrong project
+or lack rights; do not go on without a snapshot.
+
+Delete the branch only after the rollout has been stable for a while (days, not
+hours). Remember it holds a full copy of your data.
+
+### Step 2. Apply migration `0008`
+
+```powershell
+# (masked prompt from above first; this must be production)
+npm run db:check
+```
+
+**Check:** `in sync (8/8 applied)`. If it says anything else (behind, or a
+different count), stop: production is not in the state this plan assumes.
+
+```powershell
+npm run db:migrate
+npm run db:check
+```
+
+**Check:** the second `db:check` says `in sync (9/9 applied)`. If `db:migrate`
+fails, it ran in one transaction and rolled back; run `db:check` again and
+expect `8/8`. Read the error, fix it on `dev`, and do not continue. If you are
+unsure whether it applied, restore from `before-0008-multi-user` (section 6)
+rather than guess.
+
+**Apply `0008` only with `npm run db:migrate`.** Do not paste it into the Neon
+SQL editor statement by statement. It drops the old unique email index
+(`users_email_lower_idx`) before it creates the two new ones, so a partial run
+leaves `users` with no email index. `db:migrate` runs the whole file in one
+transaction. Everything else in `0008` is additive.
+
+**What happens to the live app between this step and the merge.**
+
+- `main`'s build gate treats a database that is *ahead* as fine
+  (`passed: the database is ahead of this build`), so production can still
+  deploy from `main` in the meantime.
+- `/api/health` on `main` will report that the database is ahead rather than
+  `ok`, and `npm run smoke` may flag that row. That is expected until the merge.
+- **Until the merge is done, do not change the email on your GitHub account and
+  do not edit `ALLOWED_EMAILS`.** `main`'s old `ensureUser` looks users up by
+  email, and the unique email index it relied on is gone, so a changed email
+  would create a second `users` row instead of failing.
+
+### Step 3. Link your existing account and make it admin
+
+Without this, the first sign-in after the merge is "a new account in closed
+mode" and is refused (`MULTI_USER.md` section 14).
+
+**Find your GitHub numeric id.** Open
+`https://api.github.com/users/<your-login>` in a browser and read the `"id"`
+field. It is a number, not your login. It is the same id you may already have in
+`ALLOWED_GITHUB_IDS` if you completed section 3a.
+
+**Dry run** (with the masked prompt already done, and the production string in
+`DATABASE_URL`):
+
+```powershell
+node scripts/link-owner-account.mts --github-id <numeric id> --email <the address your history is under>
+```
+
+The script runs on Node's native TypeScript support (22.18+), like
+`db:check`. Flags: `--github-id` (required, digits only), exactly one of
+`--email` or `--user-id <uuid>`, and `--apply`. Without `--apply` it writes
+nothing. It prints the database **endpoint id** (never the connection string)
+and never prints an email.
+
+**Check before anything else: the endpoint.** The first lines are
+`target endpoint : ep-...`. Compare it with Neon → Branches → `production` →
+**Connect** (the host's first label, `-pooler` ignored). If it is the `dev`
+branch's endpoint, **stop**: the shell variable is wrong, and `--apply` against
+`dev` also makes the database tests fail (see CLAUDE.md, Commands).
+
+**Read the rest:** exactly one matched user id, a current role (`user`), counts
+under "data under it" that match what you expect from production (write them
+down: sessions, answers, feedback, mistakes, vocab), `github account : not
+linked yet`, and the planned changes (insert the accounts row, set role
+`admin`). It refuses on zero or several matching users, when that GitHub id
+belongs to another user, or when the user already has a different GitHub
+account. Any `REFUSED:` line means stop and read it; nothing was written.
+
+**Apply:**
+
+```powershell
+node scripts/link-owner-account.mts --github-id <numeric id> --email <the address your history is under> --apply
+```
+
+**Check:** the last line reads `result : linked to <user id>: yes, role admin`.
+
+**Run the dry run again** (same command, no `--apply`).
+
+**Check:** it reports `github account : already linked to <the same user id>`,
+`current role : admin`, "(none)" for both planned changes, and **the same
+counts** of sessions, answers, feedback, mistakes and vocab as the first run. A
+sign-in now proves nothing, because production still runs the old email lookup;
+this dry run is the verification. Running `--apply` twice is safe.
+
+**If it went wrong,** in the Neon console → SQL Editor, with branch
+`production` selected (check the branch name at the top before you run
+anything). Replace the placeholders; `<user id>` is the uuid the script printed
+as `matched user`:
+
+```sql
+-- 1. Attach the GitHub account (skip if the dry run says "already linked").
+insert into accounts (user_id, provider, provider_account_id)
+values ('<user id>', 'github', '<numeric id>');
+
+-- 2. Make the user admin.
+update users set role = 'admin' where id = '<user id>';
+
+-- 3. Look at the result.
+select a.provider, a.provider_account_id, u.role
+from accounts a join users u on u.id = a.user_id
+where u.id = '<user id>';
+```
+
+If two `users` rows exist for you (a duplicate made by a changed email), link
+the one that holds the history (the one the dry run's counts come from) and
+leave the empty one alone for now.
+
+### Step 4. Google OAuth client and email
+
+**Google sign-in** (Google Cloud console, a project of your choice):
+
+1. **APIs & Services → OAuth consent screen.**
+   - User type **External**. App name, user support email, developer contact
+     email.
+   - Scopes: **openid, email, profile only.** Do not add others. These basic
+     scopes do not need Google's app verification.
+   - **Publishing status.** While it is **Testing**, only Google accounts you
+     list as **Test users** can sign in with Google (add each invitee there), and
+     the setting is yours to change later. **In production** removes that list.
+     Decide in the owner section below. Either way, an invite is still needed
+     to create an account.
+2. **APIs & Services → Credentials → Create credentials → OAuth client ID.**
+   - Application type **Web application**.
+   - **Authorised redirect URIs**, exactly:
+
+     ```
+     https://ieltsspeakingcoach.vercel.app/api/auth/callback/google
+     http://localhost:3000/api/auth/callback/google
+     ```
+
+     The second is for local work only. A mismatch shows up as a sign-in that
+     bounces back to `/login`, as with GitHub (section 3).
+   - Copy the client id and secret straight into Vercel in step 5. Do not paste
+     them anywhere else.
+
+The GitHub OAuth app and its callback are unchanged.
+
+**Email.** Sign-up, verification and password-reset emails go through the
+built-in Gmail SMTP sender (`lib/auth/smtp.ts`). It needs **no DNS records and
+no domain**.
+
+1. Your Google account needs **2-Step Verification** on.
+2. Google account → Security → **App passwords** → create one (name it for this
+   app). Copy it into Vercel in step 5.
+3. Mail comes **from your own Gmail address**. A Gmail account has a daily
+   sending limit; treat it as a ceiling on sign-ups and resets per day and check
+   Google's current figure rather than relying on this file. The app also limits
+   itself to 3 emails an hour per address.
+
+If `GMAIL_USER` or `GMAIL_APP_PASSWORD` is missing, nothing is sent, but sign-up
+and reset still answer "Check your inbox" (so the form cannot be used to probe
+for accounts). The failure is logged, with no address in it.
+
+**Check:** you have a Google client id and secret, and an App Password, saved
+somewhere private (a password manager), not in this repo. If Google refuses to
+create an App Password, 2-Step Verification is not on.
+
+### Step 5. Environment variables, merge, sign in
+
+**Vercel → Settings → Environment Variables, Production only** (names here; you
+type the values):
+
+| Variable | Value to set |
+|---|---|
+| `AUTH_GOOGLE_ID` | the client id from step 4 |
+| `AUTH_GOOGLE_SECRET` | the client secret from step 4 (mark Sensitive) |
+| `SIGNUP_MODE` | `closed` (it is also the default; set it so it is visible) |
+| `APP_BASE_URL` | `https://ieltsspeakingcoach.vercel.app` (must be https, or no link is sent) |
+| `GMAIL_USER` | your Gmail address |
+| `GMAIL_APP_PASSWORD` | the App Password from step 4 (mark Sensitive) |
+| `USER_DAILY_EVAL_CAP` | optional, default 10 |
+| `GLOBAL_DAILY_EVAL_CAP` | optional, default 60 |
+| `GLOBAL_DAILY_REQUEST_CAP` | optional, default 150. Set it **below the model's free-tier requests per day minus your own 40**, which only you can read from your Gemini quota page. `0` closes it for everyone except admins. |
+
+- **Leave `USERS_ENABLED` unset.** It is the kill switch (`0` means
+  maintenance for non-admins).
+- **Keep `ALLOWED_GITHUB_IDS` and `ALLOWED_EMAILS` for now.** The code on
+  `multi-user` ignores them, but they are what `main` needs if you have to go
+  back. Delete them only after the sign-in below is confirmed.
+- Do not create any `NEXT_PUBLIC_*` variable (section 1).
+
+**Merge.** Open a pull request from `multi-user` into `main`, read the diff,
+and merge it. Vercel builds `main`.
+
+**Check the build log** (Vercel → Deployments → the new build → Build Logs,
+search `predeploy:`): `passed: production schema in sync (9/9 migrations
+applied).` If it says `FAILED ... BEHIND`, step 2 did not reach production:
+run `npm run db:check` against production, fix it, then redeploy that build.
+Do not set `SKIP_DB_CHECK`.
+
+**Run the anonymous checks:**
+
+```powershell
+npm run smoke -- https://ieltsspeakingcoach.vercel.app
+```
+
+**Check:** every row passes, and the schema row shows 9/9. A failing row has a
+cause listed in section 5.
+
+**Sign in as yourself with GitHub** (private window).
+
+**Check:** you land on the home page, and **your history, progress and
+vocabulary are all there** (compare the counts with step 3). **`/admin` loads**
+and lists your account as Admin. If you are refused or land in an empty
+account, do not record anything: go to the recovery SQL in step 3 and look at
+`select count(*) from users;` for a duplicate row. Vercel → Logs, path
+`/api/auth/callback/github`, names the reason.
+
+**Google for your own account:** sign in with GitHub first, then
+**Settings → Link Google**, and complete Google's screen. **Check:** you return
+to Settings with Google listed under sign-in methods. (Signing in with Google
+first would be refused in closed mode: Google would be a new account with no
+invite. That is the design; see `MULTI_USER.md` section 1.)
+
+**Email and password for yourself is not available.** Adding a password to an
+OAuth-only account is out of scope (`MULTI_USER.md` section 15). Test the
+email-and-password path with the test account in step 6.
+
+Once the above works, delete `ALLOWED_GITHUB_IDS` and `ALLOWED_EMAILS` from
+Vercel and redeploy. Nothing reads them any more, and a stale allowlist in the
+dashboard is a trap.
+
+### Step 6. Test account, end to end
+
+1. **/admin → Invites → create one invite**: max uses **1**, a short expiry
+   (1 day). **Copy the code when it appears; it is shown once** and only a hash
+   is stored.
+2. **In a private window**, open `https://ieltsspeakingcoach.vercel.app/signup`,
+   enter the code, and sign up by email and password with an address you can
+   read (a second inbox of yours; it need not be a Gmail one).
+3. **Check:** the verification email arrives, from your Gmail address (look in
+   spam too). The link opens `/verify`; set a password. If no mail arrives, the
+   log line says why (Vercel → Logs; no address is in it) and the likely causes
+   are the App Password or `APP_BASE_URL` not being https.
+4. **Check the test account sees none of your data:** home, history, progress,
+   mistakes and vocabulary are empty, and `/admin` shows a not-found page.
+5. **Try a Gemini call** (record one short Part 1 answer). **Check:** it is
+   marked, and the marked-answer limit shows as 10 a day for this account.
+   Optionally set `USER_DAILY_EVAL_CAP=1`, redeploy, and confirm the second
+   answer is refused with "You've used today's 10 marked answers" wording, then
+   unset it and redeploy.
+6. **Settings → Download all my data (JSON).** Check the file downloads and
+   holds this account's rows only. Export is limited to 5 an hour per account,
+   so do not repeat it more than that while testing.
+7. **Before deleting, note the account's user id.** The admin page does not show
+   ids, so look it up in the Neon SQL editor (branch `production`):
+
+   ```sql
+   select id from users where lower(email) = lower('<test address>');
+   ```
+
+   Write the id down. It is an identifier, not a secret.
+8. **Settings → Delete account**, type the account's email, confirm.
+   **Check:** you are signed out and `/login` says the account was deleted.
+9. **Confirm every table is clean.** In the Neon SQL editor, branch
+   `production`, read-only queries (replace `<id>` and `<test address>`):
+
+   ```sql
+   select
+     (select count(*) from users             where id      = '<id>') as users,
+     (select count(*) from accounts          where user_id = '<id>') as accounts,
+     (select count(*) from password_reset_tokens where user_id = '<id>') as reset_tokens,
+     (select count(*) from sessions          where user_id = '<id>') as sessions,
+     (select count(*) from answers           where user_id = '<id>') as answers,
+     (select count(*) from feedback          where user_id = '<id>') as feedback,
+     (select count(*) from mistakes          where user_id = '<id>') as mistakes,
+     (select count(*) from vocab_notebook    where user_id = '<id>') as vocab,
+     (select count(*) from api_requests      where user_id = '<id>') as api_requests,
+     (select count(*) from rate_buckets      where user_id = '<id>') as rate_buckets,
+     (select count(*) from signup_tokens     where lower(email) = lower('<test address>')) as signup_tokens;
+   ```
+
+   **Check:** every column is `0`. A non-zero count is a bug in deletion: do not
+   open sign-ups; keep the exact column names and report them.
+   (`limit_buckets` holds keyed hashes with no user id, so it cannot be queried
+   by user and is not expected to be empty.)
+10. **Check the invite on /admin shows "Used up"** (1/1 uses).
+11. Check your own data is untouched: sign in as yourself and compare the
+    counts with step 3.
+
+### Step 7. Open sign-ups by invite
+
+Only after step 6 passed in full: set `SIGNUP_MODE=invite` (Production), then
+**redeploy**. **Check:** an invite code now works at `/signup`, and a signup with
+no code is refused. Create invites one at a time, with a short expiry, a
+single use, and a label so you can tell them apart.
+
+### Step 8. Rollback
+
+In order of severity. Remember that each variable change needs a redeploy.
+
+1. **Stop new accounts:** `SIGNUP_MODE=closed`, redeploy. Existing accounts keep
+   working; half-finished sign-ups are refused when they try to create the
+   account.
+2. **Stop all non-admin use at once:** also set `USERS_ENABLED=0`, redeploy.
+   Everyone except admins sees the maintenance state; you keep working. Delete
+   the variable and redeploy to reopen.
+3. **Stop one person:** /admin → **Disable and sign out** (their data is kept).
+4. **Revert code (prefer re-promoting):** Vercel → Deployments → an earlier
+   production deployment built from Stage 3 or later → **Promote to
+   Production**. Promoting does not rebuild, so it bypasses the schema gate;
+   that is fine here, because the schema only moves forward and `0008` is
+   additive. **Do not revert the merge commit on its own.** That puts
+   pre-Stage-3 code back (see the warning below). Revert the merge commit only
+   together with restoring the snapshot branch from step 1 (item 5), accepting
+   the loss of everything written since.
+5. **Last resort, restore data:** Neon → Branches → `production` → **Restore**
+   from `before-0008-multi-user` (or a point in time, only within the 6-hour
+   window). This discards everything written since, including other people's
+   accounts. See section 6.
+
+**Do not roll back to the `main` that predates Stage 3 as your first move**
+(`MULTI_USER.md` section 14, approval item E). That code's `ensureUser` finds a
+user with `where lower(email) = ... limit 1`. After `0008` the unique email
+index is gone and unverified duplicate emails are allowed, so your sign-in
+**may bind to another user's row**, and your answers be written into it. It is
+not only a risk of a second empty row. The kill switches (steps 1 and 2) are
+the first rollback. If you must go back to that code, do it only together with
+a snapshot restore (item 5), so the database and the code agree, and re-check
+`npm run db:check` afterwards.
+
+### What only the owner can do (cannot be coded)
+
+Nothing here is checked by a test or a script.
+
+- **Gemini plan and data use.** Confirm the plan your `GEMINI_API_KEY` is on,
+  and read that plan's data-use terms **before inviting anyone**: these will be
+  other people's voice recordings, sent to Google for transcription. In
+  particular check whether the terms for the unpaid tier let Google use inputs
+  to improve its products, and whether that differs on a paid tier. Look in
+  Google AI Studio (the key's plan and billing page) and the current Gemini API
+  Additional Terms of Service. This file does not state what those terms say.
+  The app sends audio with `store: false` and never saves it, but that does not
+  override the provider's own terms.
+- **Billing budget alert.** Google Cloud console → Billing → Budgets & alerts →
+  create a budget with an email alert, for the project the key belongs to. It
+  alerts; it does not stop spend by itself.
+- **Vercel plan terms.** Check that your plan (Hobby, as section 8 assumes)
+  allows a site used by other people, and what it says about commercial use.
+  Keep it non-commercial, or move plans.
+- **Privacy and terms drafts.** Read `/privacy` and `/terms` in full. They are
+  drafts with a "Draft for review" banner and make no claim of legal
+  compliance. Edit them to match what you actually do, and **replace the
+  `[Owner: add a contact address]` placeholder** with a real contact address.
+- **Fill in the privacy page's Gemini-terms placeholder before step 7.** The
+  `/privacy` draft has an owner placeholder for what Google's Gemini plan terms
+  allow (see "Gemini plan and data use" above). **Do not invite anyone until it
+  is filled in.**
+- **Choose the caps** (step 5), and the Gemini free-tier daily requests figure
+  that `GLOBAL_DAILY_REQUEST_CAP` must stay under.
+- **Decide when to publish the Google consent screen** (step 4): keep it in
+  Testing and list each invitee, or publish it.
+
+### Checks that need a live run
+
+None of these has been confirmed; each needs a real browser, a real deployment
+or a real mailbox. Tick them off during steps 5 and 6.
+
+From `MULTI_USER.md` section 11b:
+
+- `/auth/end` really clears the session cookie in the response (check the
+  `Set-Cookie` headers).
+- The invite and link cookies are really deleted from inside the `signIn`
+  callback, and the deletion survives Auth.js's own response cookies.
+- `x-forwarded-for` is the client IP on Vercel.
+- How long scrypt at `N = 2^16, r = 8, p = 2` takes on Vercel, and that its
+  memory fits the function.
+- `FragmentToken` keeping the token across a failed password submission in a
+  real browser.
+- The first real Gmail send, including that the App Password is accepted and
+  the message arrives.
+- The auth pages rendered at 360, 390, 768 and 1280px in both themes.
+- `__Host-` cookies do not work on `http://localhost` in Safari (they need
+  `Secure`), so the invite flow cannot be tried there. Use the deployment.
+
+From Stages 4 and 5:
+
+- The `/admin` page and the Settings page have never been rendered in a
+  browser, signed in.
+- The caps (per-user evaluations, global evaluations, global requests,
+  `USERS_ENABLED=0`) have never been exercised through the real routes, signed
+  in.
+- The OAuth link round trip (Settings → Link Google), the export download, and
+  delete followed by the sign-out.
+- The first-run notice appearing for a new account and "Got it" dismissing it.
+- The sidebar's 38rem minimum height (it grew for the admin and Settings
+  entries) is arithmetic, not a measurement. Measure it signed in as an admin
+  at the narrowest window that still shows the sidebar, and check that sign-out
+  is not clipped.
+- Also from Stage 5, none run live: change password end to end (including that
+  other sessions are signed out), and the export download in a browser.
+- The sidebar threshold with the browser's default font size set to 14px as well
+  as 16px. The media queries use both rem and px (38rem and 608px) because rem
+  follows the browser's font setting while the row heights are fixed px. Check
+  that sign-out is not clipped and the bottom bar takes over below the limit.
+- No signed-in page (Settings, admin, home with the first-run notice, practice)
+  has been rendered at any width or theme.

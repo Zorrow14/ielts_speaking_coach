@@ -9,10 +9,9 @@
  * is a URL you can come back to.
  */
 import Link from "next/link";
-import { auth } from "@/auth";
+import { requirePageUser } from "@/lib/auth/session";
 import Icon from "@/components/Icon";
 import SegmentedField from "@/components/SegmentedField";
-import { ensureUser } from "@/lib/db/users";
 import {
   fixTheseFirst,
   mistakesByCategory,
@@ -83,16 +82,7 @@ export default async function MistakesPage({
   }>;
 }) {
   const query = await searchParams;
-  const session = await auth();
-  const email = session?.user?.email;
-  if (!email) {
-    return (
-      <main className="shell">
-        <p className="alert">You need to sign in to see your mistakes.</p>
-      </main>
-    );
-  }
-  const userId = session.user.id ?? (await ensureUser(email));
+  const userId = (await requirePageUser()).id;
 
   const category = MISTAKE_CATEGORIES.includes(
     query.category as MistakeCategory,

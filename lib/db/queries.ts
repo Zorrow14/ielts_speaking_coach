@@ -12,6 +12,7 @@ import { randomUUID } from "node:crypto";
 import type { BatchItem } from "drizzle-orm/batch";
 import { and, desc, eq, isNotNull, sql } from "drizzle-orm";
 import { getDb } from "./index";
+import { pgErrorInfo } from "./pg-error";
 import { answers, feedback, mistakes, sessions } from "./schema";
 import { evaluationSchema, type Evaluation, type Part } from "../schemas";
 import {
@@ -72,9 +73,18 @@ export async function sessionBelongsToUser(
   return Boolean(row);
 }
 
+/** The session passed to saveEvaluation is not this user's (or does not exist). */
+export class SessionNotOwnedError extends Error {
+  constructor() {
+    super("That session does not belong to this user.");
+    this.name = "SessionNotOwnedError";
+  }
+}
+
 /**
  * Writes the answer, its feedback and its mistakes in one atomic batch.
- * Returns the new answer id.
+ * Returns the new answer id. Throws SessionNotOwnedError, writing nothing,
+ * when the session is not this user's.
  */
 export async function saveEvaluation(input: {
   userId: string;
@@ -108,17 +118,19 @@ export async function saveEvaluation(input: {
 
   // Typed as BatchItem because the statements target different tables.
   const writes: Array<BatchItem<"pg">> = [
-    db.insert(answers).values({
-      id: answerId,
-      sessionId: input.sessionId,
-      userId: input.userId,
-      question: input.question,
-      transcript,
-      durationSec: input.durationSec,
-      wordCount,
-      clientToken: input.clientToken ?? null,
-      retryOfAnswerId: retryOf,
-    }),
+    // Ownership in SQL: the row exists only if the session is this user's.
+    // For anyone else's session nothing is inserted, and the feedback insert
+    // below then fails its answer_id FK, which aborts the whole batch.
+    db.execute(sql`
+      insert into answers
+        (id, session_id, user_id, question, transcript, duration_sec,
+         word_count, client_token, retry_of_answer_id)
+      select ${answerId}::uuid, s.id, ${input.userId}::uuid, ${input.question},
+             ${transcript}, ${input.durationSec}::int, ${wordCount}::int,
+             ${input.clientToken ?? null}::text, ${retryOf}::uuid
+      from sessions s
+      where s.id = ${input.sessionId}::uuid and s.user_id = ${input.userId}::uuid
+    `),
     db.insert(feedback).values({
       id: randomUUID(),
       answerId,
@@ -161,7 +173,17 @@ export async function saveEvaluation(input: {
   }
 
   // db.batch requires a non-empty tuple; writes always holds at least two.
-  await db.batch(writes as [BatchItem<"pg">, ...Array<BatchItem<"pg">>]);
+  try {
+    await db.batch(writes as [BatchItem<"pg">, ...Array<BatchItem<"pg">>]);
+  } catch (error) {
+    // The answer insert matched no session of this user, so the feedback row
+    // had no answer to point at. Nothing was written.
+    const { code, constraint } = pgErrorInfo(error);
+    if (code === "23503" && constraint === "feedback_answer_id_answers_id_fk") {
+      throw new SessionNotOwnedError();
+    }
+    throw error;
+  }
   return answerId;
 }
 

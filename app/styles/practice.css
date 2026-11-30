@@ -321,7 +321,7 @@
    * dock is a direct child of the practice column, which is tall, so sticky
    * has room to work. Uses the same layout condition as app/styles/shell.css.
    */
-  @media (max-width: 47.99rem), (max-height: 34.99rem) {
+  @media (max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px) {
     .dock {
       position: sticky;
       bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom) + var(--space-2));
@@ -499,7 +499,7 @@
    * underneath. Full size it covered the Part 2 cue card's bullets, which is
    * exactly what you need to read while speaking.
    */
-  @media (max-width: 47.99rem), (max-height: 34.99rem) {
+  @media (max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px) {
     .dock--recording {
       padding: var(--space-3) var(--space-4);
     }

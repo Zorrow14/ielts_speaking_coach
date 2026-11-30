@@ -178,7 +178,237 @@
     background: var(--color-surface-2);
   }
 
+  /* =====================================================================
+     Admin: invites and accounts. Stacked rows, so nothing scrolls sideways.
+     ===================================================================== */
+
+  .admin-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .admin-section > * {
+    margin: 0;
+  }
+
+  .invite-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .invite-form__fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-3);
+  }
+
+  .invite-form__label {
+    flex-basis: 100%;
+  }
+
+  .invite-code {
+    flex-direction: column;
+  }
+
+  .invite-code__title,
+  .invite-code .muted {
+    margin: 0;
+  }
+
+  .invite-code__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .invite-code__value {
+    min-inline-size: 0;
+    padding: var(--space-2) var(--space-3);
+    border: var(--border-width) solid var(--color-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface);
+    font-family: var(--font-mono);
+    font-size: var(--text-md);
+    letter-spacing: 0.04em;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+
+  .admin-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .admin-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-2);
+  }
+
+  .admin-row__main {
+    flex: 1 1 16rem;
+    min-inline-size: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .admin-row__main p {
+    margin: 0;
+  }
+
+  .admin-row__title {
+    font-weight: var(--weight-semibold);
+    overflow-wrap: anywhere;
+  }
+
+  .admin-row__badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .admin-row__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+
+  /* =====================================================================
+     Settings and the first-run notice
+     ===================================================================== */
+
+  .settings-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .settings-section > * {
+    margin: 0;
+  }
+
+  .settings-section--danger {
+    border-color: var(--color-danger);
+  }
+
+  .settings-facts {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+  }
+
+  .settings-facts__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-4);
+  }
+
+  .settings-facts__row dt {
+    color: var(--color-text-muted);
+  }
+
+  .settings-facts__row dd {
+    margin: 0;
+  }
+
+  .settings-facts__email {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .settings-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    max-width: 28rem;
+  }
+
+  .settings-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+
+  .settings-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+    margin: 0;
+  }
+
+  .settings-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap-min);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .first-run {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-3);
+    border-color: var(--color-accent);
+  }
+
+  .first-run > * {
+    margin: 0;
+  }
+
+  .first-run__title {
+    font-size: var(--text-md);
+  }
+
+  /* =====================================================================
+     Privacy and terms: long plain text at a readable line length
+     ===================================================================== */
+
+  .legal {
+    max-width: 44rem;
+  }
+
+  .legal__section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    line-height: var(--leading-normal);
+  }
+
+  .legal__list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding-left: var(--space-5);
+  }
+
+  .legal a {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
   @media (forced-colors: active) {
+    .admin-row,
+    .settings-section,
+    .first-run,
+    .invite-code__value,
     .vocab-list li,
     .mistakes li {
       border: 1px solid CanvasText;

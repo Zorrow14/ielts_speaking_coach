@@ -9,8 +9,7 @@
  * honest about when there is nothing to conclude.
  */
 import Link from "next/link";
-import { auth } from "@/auth";
-import { ensureUser } from "@/lib/db/users";
+import { requirePageUser } from "@/lib/auth/session";
 import {
   baseline,
   currentStreak,
@@ -64,16 +63,7 @@ function delta(from: number | null, to: number | null): string {
 }
 
 export default async function WeeklyPage() {
-  const session = await auth();
-  const email = session?.user?.email;
-  if (!email) {
-    return (
-      <main className="shell">
-        <p className="alert">You need to sign in to see your weekly report.</p>
-      </main>
-    );
-  }
-  const userId = session.user.id ?? (await ensureUser(email));
+  const userId = (await requirePageUser()).id;
 
   const [weeks, base, categories, repeated, streak] = await Promise.all([
     weekComparison(userId),

@@ -8,6 +8,7 @@
  * Band scores are numeric(2,1) so half bands (6.5) round-trip exactly.
  */
 import {
+  type AnyPgColumn,
   check,
   foreignKey,
   index,
@@ -52,7 +53,21 @@ export const pronunciationConfidence = pgEnum("pronunciation_confidence", [
 ]);
 
 /** Window kinds for the atomic rate counters. */
-export const rateWindow = pgEnum("rate_window", ["day", "minute"]);
+export const rateWindow = pgEnum("rate_window", [
+  "day",
+  "minute",
+  /** Per-user daily evaluations (non-admin cap). */
+  "day_evaluate",
+]);
+
+/** Sign-in methods. `credentials` is email and password. */
+export const authProvider = pgEnum("auth_provider", [
+  "github",
+  "google",
+  "credentials",
+]);
+
+export const userRole = pgEnum("user_role", ["user", "admin"]);
 
 /** Routes that consume Gemini quota and are therefore counted against the cap. */
 export const apiRoute = pgEnum("api_route", [
@@ -61,6 +76,11 @@ export const apiRoute = pgEnum("api_route", [
   "model_answer",
 ]);
 
+/**
+ * `email` is information, not identity: sign-in resolves through `accounts`.
+ * It is unique only among VERIFIED emails (users_verified_email_idx), so an
+ * unverified GitHub address can never claim someone else's.
+ */
 export const users = pgTable(
   "users",
   {
@@ -69,8 +89,139 @@ export const users = pgTable(
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    role: userRole("role").notNull().default("user"),
+    disabledAt: timestamp("disabled_at", { withTimezone: true }),
+    passwordHash: text("password_hash"),
+    emailVerifiedAt: timestamp("email_verified_at", { withTimezone: true }),
+    /** Bumped to end every session of this user (reset, disable). */
+    sessionVersion: integer("session_version").notNull().default(0),
+    noticeSeenAt: timestamp("notice_seen_at", { withTimezone: true }),
+    /** The invite this account was created with. */
+    inviteId: uuid("invite_id").references((): AnyPgColumn => invites.id, {
+      onDelete: "set null",
+    }),
   },
-  (t) => [uniqueIndex("users_email_lower_idx").on(sql`lower(${t.email})`)],
+  (t) => [
+    uniqueIndex("users_verified_email_idx")
+      .on(sql`lower(${t.email})`)
+      .where(sql`${t.emailVerifiedAt} is not null`),
+    index("users_email_lower_lookup_idx").on(sql`lower(${t.email})`),
+  ],
+);
+
+/** One sign-in method of one user. The key is (provider, provider_account_id). */
+export const accounts = pgTable(
+  "accounts",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    provider: authProvider("provider").notNull(),
+    providerAccountId: text("provider_account_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("accounts_provider_account_idx").on(
+      t.provider,
+      t.providerAccountId,
+    ),
+    uniqueIndex("accounts_user_provider_idx").on(t.userId, t.provider),
+  ],
+);
+
+/**
+ * Invite codes. No user_id: it belongs to the system (MULTI_USER.md section 9).
+ * Only the SHA-256 of the code is stored.
+ */
+export const invites = pgTable(
+  "invites",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    codeHash: text("code_hash").notNull().unique(),
+    createdBy: uuid("created_by").references((): AnyPgColumn => users.id, {
+      onDelete: "set null",
+    }),
+    label: text("label"),
+    maxUses: integer("max_uses").notNull().default(1),
+    usedCount: integer("used_count").notNull().default(0),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    check("invites_max_uses_positive", sql`${t.maxUses} >= 1`),
+    check(
+      "invites_used_within_max",
+      sql`${t.usedCount} >= 0 and ${t.usedCount} <= ${t.maxUses}`,
+    ),
+    check(
+      "invites_label_length",
+      sql`${t.label} is null or char_length(${t.label}) <= 60`,
+    ),
+  ],
+);
+
+/**
+ * Pending email sign-ups. No user_id: the user does not exist until the email
+ * is verified. Only the token's SHA-256 is stored.
+ */
+export const signupTokens = pgTable(
+  "signup_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    tokenHash: text("token_hash").notNull().unique(),
+    email: text("email").notNull(),
+    inviteId: uuid("invite_id")
+      .notNull()
+      .references(() => invites.id, { onDelete: "cascade" }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("signup_tokens_expires_idx").on(t.expiresAt),
+    index("signup_tokens_email_idx").on(sql`lower(${t.email})`),
+  ],
+);
+
+export const passwordResetTokens = pgTable(
+  "password_reset_tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    tokenHash: text("token_hash").notNull().unique(),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [index("password_reset_tokens_user_idx").on(t.userId)],
+);
+
+/**
+ * Global and pre-sign-in counters. No user_id (MULTI_USER.md section 9): keys
+ * are keyed hashes, never an email or an IP.
+ */
+export const limitBuckets = pgTable(
+  "limit_buckets",
+  {
+    scope: text("scope").notNull(),
+    keyHash: text("key_hash").notNull(),
+    windowStart: timestamp("window_start", { withTimezone: true }).notNull(),
+    used: integer("used").notNull().default(0),
+  },
+  (t) => [
+    primaryKey({ columns: [t.scope, t.keyHash, t.windowStart] }),
+    index("limit_buckets_scope_window_idx").on(t.scope, t.windowStart),
+  ],
 );
 
 /** One examiner session = one attempt at Part 1, 2 or 3. */

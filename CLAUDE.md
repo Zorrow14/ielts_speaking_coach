@@ -30,12 +30,12 @@ Phases 1 to 5 are code-complete and committed on `main`, pushed to https://githu
   - `feedback.overall_core`, the overall without pronunciation, in the data layer only.
   - A fix for `GET /api/progress`, which had returned 500 for any user with an answer.
 
-  268 tests run offline, plus 22 database tests that pass against `dev`.
+  431 tests run offline (counted on 30 Nov 2026 with `DATABASE_URL` empty; the 22 database tests skip), plus 22 database tests that pass against `dev`.
 
 Lint, typecheck, build and tests all pass. What has been checked against live services:
 
 - `.env.local` exists with all eight values filled in.
-- **All eight migrations (`0000`–`0007`) are applied to both Neon branches, `dev` and `production`.** `0007_overall_core` reached production on 29 Nov 2026, after a snapshot and before the merge. `npm run db:check` against production reported `in sync (8/8 applied)` on 29 Nov. `0006` (feature A's `answers.retry_of_answer_id`) reached production on 28 Nov 2026, after feature A had already been deployed without it - `/api/health` reported `schema_behind` naming `0006_perfect_gorgon` until it was applied. Confirmed by querying `drizzle.__drizzle_migrations` on each, and on production by checking that `rate_buckets`, `feedback.prompt_version`, `vocab_notebook.next_review`, `answers.client_token`, `mistakes_user_pair_folded_idx` and the ten-value `mistake_category` enum all exist.
+- **All eight migrations (`0000`–`0007`) are applied to both Neon branches, `dev` and `production`.** (`dev` also has `0008` from the `multi-user` branch; production does not. See the multi-user status above.) `0007_overall_core` reached production on 29 Nov 2026, after a snapshot and before the merge. `npm run db:check` against production reported `in sync (8/8 applied)` on 29 Nov. `0006` (feature A's `answers.retry_of_answer_id`) reached production on 28 Nov 2026, after feature A had already been deployed without it - `/api/health` reported `schema_behind` naming `0006_perfect_gorgon` until it was applied. Confirmed by querying `drizzle.__drizzle_migrations` on each, and on production by checking that `rate_buckets`, `feedback.prompt_version`, `vocab_notebook.next_review`, `answers.client_token`, `mistakes_user_pair_folded_idx` and the ten-value `mistake_category` enum all exist.
 - The Gemini `interactions` call has been exercised live for both shapes — a Part 1 question, and an evaluation with inline audio — and returns schema-valid JSON.
 - The app is deployed on Vercel. Production deployment `dpl_8nX9fgNtSCMmX2VWTke1zUf86nJb` serves commit `54305ad`.
 - **The predeploy gate works on Vercel.** That build's log shows `predeploy: production build: checking the production schema (8 migrations in this build)...` then `passed: production schema in sync (8/8 migrations applied).` So Vercel runs `npm run build` (and with it `prebuild`), `DATABASE_URL` is available at build time, and Node runs the `.mts` scripts natively.
@@ -45,6 +45,10 @@ Lint, typecheck, build and tests all pass. What has been checked against live se
 **The core loop works in production.** On 29 Nov 2026 the owner ran the full `SMOKE_TEST.md` phone checklist against the deployed URL and reported every step passing: GitHub sign-in, a recorded and marked Part 1 session, the results screen, retry and compare, history after a reload, progress, saving a phrase, and sign-out. This is the owner's report, not something observed from the logs. Vercel keeps runtime logs for only an hour on this plan, and the device(s) used were not recorded.
 
 **Database password rotated (29 Nov 2026).** The `neondb_owner` password had been exposed in a chat transcript more than once. It was reset, `DATABASE_URL` in Vercel (Production) was updated, and production was redeployed as `dpl_85iqrRmvjEs8YZpB3UroA7oboGyZ`, after the edit. Health is 200 with the database reachable, and `.env.local` connects to `dev` (`db:check` in sync). **Never paste a connection string into a chat, an issue or a `Read-Host` label.** Use the masked prompt in `DEPLOY.md` section 4.
+
+**Multi-user work is on branch `multi-user`, per `MULTI_USER.md`** (design approved 30 Nov 2026). **Stages 2 to 6 are built; Stage 6 is the rollout plan in `DEPLOY.md` section 9, written and not executed. Production is untouched (still 8/8, `0000`–`0007`) and nothing is merged or deployed.** Migration `0008_public_firedrake` (Stage 2) is applied to the Neon `dev` branch only (`db:check` 9/9); nothing was added after it. Gate on `210ad5d`, run by the orchestrator on 30 Nov 2026: lint, typecheck and `npm run build` clean; **858 offline tests** (`DATABASE_URL` empty) and **962 against `dev`**, 0 failed. The owner asked for Stages 4 to 6 to run without stopping for approval, and will do the manual production steps afterwards.
+
+What was built: sign-in by Google, GitHub or email and password, invite-only sign-up and session states, all through `lib/auth/` (Stage 3); a per-user evaluation cap, two global caps for non-admins and `/admin` (Stage 4); `/settings`, the data export, account deletion, the first-run notice and draft `/privacy` and `/terms` pages (Stage 5). The Stage 3, 4 and 5 security reviews each found no blockers and no highs, and their mediums and lows are fixed. A re-review of the Stage 5 fixes found no blockers, highs or mediums; five of its six lows (sidebar bands at a 14px default font, a download link during maintenance, cross-site export requests refused, privacy additions, export allow-list for the profile and accounts) were fixed in a last round, and the sixth (the whole export is still read in one Neon HTTP batch, so a very large account would hit Neon's response limit as a classified 503) is recorded. **Not verified live:** no signed-in page (settings, admin, home with the notice, practice) has been rendered at any width or theme, the sidebar threshold is arithmetic and not measured, and the OAuth link round trip, export download, delete then sign-out, change password end to end and the first real Gmail send have not run. The full lists are in `MULTI_USER.md` sections 11b and 11e and `DEPLOY.md` section 9. `scripts/link-owner-account.mts` exists; only dry runs, against `dev`, have been made.
 
 `IELTS_Speaking_Coach_Project_Plan.md` (plan date 26 Nov 2026) is the authoritative spec. Read it before making architectural choices; update it when a decision in it changes, and keep this file in sync with what actually exists.
 
@@ -59,7 +63,7 @@ Scores are AI estimates and must always be labeled as such in the UI — never p
 - **No `localStorage` / `sessionStorage` for app data.** Everything persists in Neon.
 - **Never call Gemini from the browser.** The key lives in server environment variables only.
 - **Store transcripts and feedback only.** Never save or log audio.
-- **Every table has `user_id`, and every query filters by it.**
+- **User data:** every table that holds a user's data has `user_id` with `ON DELETE CASCADE`, and every query on such a table filters by `user_id`. Only `invites`, `signup_tokens` and `limit_buckets` have no `user_id`; a structure test fails on any other (reasons in `MULTI_USER.md` section 9). Identity and admin lookups (`lib/db/identity.ts`, `admin.ts`, `invites.ts`) return identity or admin fields only, never practice data.
 - **Secrets:** never print or commit `.env*`. Keep a `.env.example` with variable names only.
 - Label all scores as estimates. Never present Pronunciation as a real band.
 
@@ -95,8 +99,16 @@ See `.env.example` for the full list with comments. Phase 1 needs:
 - `DATABASE_URL` — Neon pooled connection string. Use a Neon **branch**, not the production branch, for local work and migrations.
 - `AUTH_SECRET` — generate with `npx auth secret`.
 - `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET` — from a GitHub OAuth app. GitHub was chosen as the provider in phase 1.
-- `ALLOWED_GITHUB_IDS` — comma-separated GitHub **numeric** account ids. This is the single-user lock. When it is set it is the only check and email is ignored. Decided in `lib/allowlist.ts`.
-- `ALLOWED_EMAILS` — **deprecated** fallback, consulted only while `ALLOWED_GITHUB_IDS` is empty, with a warning in the log. Deprecated because Auth.js's GitHub provider falls back to the primary address from `/user/emails` without checking `verified`. Both empty means nobody can sign in: it **fails closed**. Lockout recovery and rollout order are in `DEPLOY.md` section 3a.
+- `ALLOWED_GITHUB_IDS` — **retired on the `multi-user` branch**: no code there reads it and it is gone from `.env.example`. **`main` and production still read it**, so leave it set in Vercel until Stage 3 is merged. On `main` it is the comma-separated GitHub numeric account ids that form the single-user lock.
+- `ALLOWED_EMAILS` — **retired on the `multi-user` branch**, same as above; `main` still uses it as the deprecated fallback while `ALLOWED_GITHUB_IDS` is empty.
+- `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` — Google OAuth client (multi-user branch). Auth.js reads them itself.
+- `USER_DAILY_EVAL_CAP` — (`multi-user` branch) marked answers per non-admin user per UTC day, `/api/evaluate` only. Default 10. `0` closes it for non-admins; garbage or negative falls back to the default.
+- `GLOBAL_DAILY_EVAL_CAP` — (`multi-user`) marked answers per UTC day across all non-admin users. Default 60. `0` closes it.
+- `GLOBAL_DAILY_REQUEST_CAP` — (`multi-user`) every Gemini request per UTC day across all non-admin users. Default 150; set it below the model's free-tier daily quota minus the owner's own 40. `0` closes it. Admins are exempt from these three; they stay bound by `DAILY_REQUEST_CAP` (40) and `BURST_REQUEST_CAP` (6).
+- `SIGNUP_MODE` — `closed` by default; `invite` lets someone with a valid invite code create an account; anything else, `open` included, is closed. Existing accounts always sign in.
+- `USERS_ENABLED` — `0` puts the app in maintenance for non-admins (read by `lib/auth/resolve-session.ts`); anything else, or unset, is on.
+- `APP_BASE_URL` — absolute base for links in sign-up and reset emails. It must be https in production, or no link is sent.
+- `GMAIL_USER` / `GMAIL_APP_PASSWORD` — Gmail SMTP through the built-in sender. The app password needs 2-Step Verification. Both must be set, or email is unavailable (sign-up and reset still answer "Check your inbox", nothing is sent, the failure is logged).
 - `GEMINI_API_KEY` — server only.
 - `SKIP_DB_CHECK` — **emergency only**. `1` bypasses the predeploy schema gate with a loud banner. Set it, redeploy, delete it. `DEPLOY.md` section 4 says when it is justified (almost never).
 - `VERCEL_ENV` — set by Vercel, not by us. The gate runs only when it is `production`.
@@ -118,6 +130,8 @@ npm run smoke -- <url>  # anonymous checks against a deployment; no credentials
 npm run calibrate    # run the fixture transcripts against the real model
 npm run test         # node:test suite (unit, structural, and DB when DATABASE_URL is set)
 ```
+
+The DB tests on `dev` **fail, not skip,** if `dev` holds an enabled admin they did not create; `ALLOW_FOREIGN_ADMINS=1` opts out (test-only, not a runtime variable). So never run `link-owner-account --apply` against `dev`.
 
 The quality gate before calling a phase done is `npm run lint && npm run typecheck && npm run build && npm run test`.
 
@@ -156,9 +170,14 @@ The plan sequences work as: setup → core record/evaluate loop → feedback qua
 ## Where the code lives
 
 - `auth.config.ts` — edge-safe Auth.js config (providers, `/login` page, the `authorized` gate). No database imports; `proxy.ts` uses this.
-- `auth.ts` — full Auth.js config: the `signIn` callback, which returns `decideSignIn()` from `lib/allowlist.ts`, and the `jwt`/`session` callbacks that mirror the account into `users` and carry its id. It never logs the profile or an email.
-- `lib/allowlist.ts` — the sign-in decision, pure: GitHub id first, then the deprecated email list, else deny.
-- `proxy.ts` — route protection (Next 16's rename of `middleware.ts`). Everything is private except `/login` and `/api/auth/*`.
+- `auth.ts` — full Auth.js config (Google, GitHub, Credentials, JWT sessions): the `signIn` callback returns the verdict of `decideSignIn()` from `lib/auth/decide-sign-in.ts`, and the `jwt`/`session` callbacks recompute the session state from the database on every call. A custom Auth.js logger keeps driver text out of the logs. It never logs the profile or an email.
+- `lib/auth/` — everything auth. The pure sign-in decision (fails closed); the session states (`ok`, `ended`, `disabled`, `db_unavailable`) and `session.ts`, **the only caller of `auth()`** (routes, pages and actions go through its `requireUser`/`requirePageUser`/`getViewer`); `password.ts` (scrypt, no dependency); sealed `invite` and `link` cookies; `limits.ts` (keyed-hash rate limits over `limit_buckets`); the email flows and token flows, each with injected dependencies so their order is unit tested; and `smtp.ts`/`email.ts`, a small built-in Gmail SMTP sender on `node:tls` (no library). `MULTI_USER.md` section 11b lists what differs from the design.
+- Auth pages and actions: `app/login`, `app/signup`, `app/verify`, `app/reset` and `app/reset/confirm` (each `actions.ts` holds the server actions), the `/auth/end` route handler, and `components/FragmentToken.tsx`, which moves a `#t=` token out of the address bar into memory.
+- `app/admin/` (`page.tsx`, `data.ts`, `actions.ts`) — the admin-only page: create, list, revoke and clear the label of invites (the code is shown once, only in the server action's return value, never in a URL, cookie, log or the database), the user count and list, and "Disable and sign out" / enable for non-admins. `data.ts` is server-only and calls `requireAdminPage()` first. Each action calls the admin helper first and re-checks the actor in SQL. Supporting files: `lib/auth/admin-forms.ts` (strict form parsing), `adminMessageFor` in `lib/auth/messages.ts`, `countUsers`/`listUsersForAdmin` in `lib/db/admin.ts` (both take `adminId`, return 0 or `[]` for a non-admin, and never touch practice data), `components/InviteCreateForm.tsx`, and an Admin nav entry (shield icon) shown only to admins. Never rendered in a browser yet.
+- `app/settings/` (`page.tsx`, `data.ts`, `actions.ts`) — account, sign-in methods (Link Google/GitHub for configured, unlinked providers), change password (credentials users), "Download all my data (JSON)" and delete account by typing the email. Change password runs rules, then login limits (shared with `/login`), then verify, then `setPasswordIfUnchanged` (one statement: bumps the session version, deletes outstanding reset tokens; a concurrent change gives `try_again`), then signs out everywhere. `lib/auth/settings-forms.ts` parses the forms; `settingsMessageFor` and `account_deleted` are in `lib/auth/messages.ts`.
+- `app/api/account/export/route.ts` — streamed compact JSON (`lib/auth/export-stream.ts`), limited to 5 an hour per user (`export_user` in `limit_buckets`). It works during maintenance (`requireUser(log, { allowMaintenance: true })`, the only caller of that option); disabled and ended accounts are still refused. `lib/db/account.ts` has `exportAccount` and explicit column allow-lists, `EXPORTED_COLUMNS` and `EXCLUDED_COLUMNS` (with `EXPORTED_TABLES`, `NOT_EXPORTED`): a new column is not exported until it is listed. `feedback.rawJson` is exported on purpose; `answers.clientToken` is not.
+- `components/FirstRunNotice.tsx` (home and `/practice`, dismissed through `users.notice_seen_at`, read by one query, `getNoticeSeenAt`) and `lib/auth/first-run.ts`. `/privacy` and `/terms` are public drafts marked "Draft for review". They hold owner placeholders for the contact address and for what Google's Gemini plan terms allow. **Do not invite anyone until the second is filled in.** `lib/db/identity.ts` also has `getAccountSummary`, `getPasswordHash` and `setPasswordIfUnchanged`.
+- `proxy.ts` — route protection (Next 16's rename of `middleware.ts`). Everything is private except the public list in `lib/auth/public-paths.ts` (`/login`, `/signup`, `/verify`, `/reset`, `/reset/confirm`, `/auth/end`, `/privacy`, `/terms`, `/api/auth/*`, `/api/health`). The matcher is anchored and excludes `/auth/end`.
 - `lib/db/index.ts` — `getDb()`, a lazily created Drizzle client over Neon HTTP. Lazy so `next build` works without `DATABASE_URL`.
 - `lib/db/schema.ts` — the six tables. `lib/db/users.ts` — `ensureUser()`, the Auth.js-to-Postgres bridge.
 - `lib/schemas.ts` — zod schemas plus the plainer JSON Schemas sent to Gemini. The two are deliberately different: Gemini ignores constraints like `minLength`, so zod is the real gate. It is also where the evidence rule is enforced: a criterion band with no quote behind it is rejected.
@@ -167,7 +186,7 @@ The plan sequences work as: setup → core record/evaluate loop → feedback qua
 - `lib/result-view.ts` — `buildResultView()`, the single shape both the live result and the history page render. Adding a field here makes it appear in both.
 - `lib/gemini/` — `index.ts` is the single entry point (every call, the retry, the key, the temperature); `prompts.ts` now holds only the question and cue-card prompts.
 - `lib/audio.ts` — recording limits and the browser-MIME to Gemini-MIME mapping, shared by the recorder and `/api/evaluate`.
-- `lib/rate-limit.ts` — the daily cap and the per-minute burst cap. **Atomic**: one `insert ... on conflict do update ... where used < cap` against `rate_buckets`, so the conflicting row is locked and the limit re-checked against it. Parallel requests cannot both see the last slot. `api_requests` is now only an audit log, not the enforcement path.
+- `lib/rate-limit.ts` — the daily cap and the per-minute burst cap. **Atomic**: one `insert ... on conflict do update ... where used < cap` against `rate_buckets`, so the conflicting row is locked and the limit re-checked against it. Parallel requests cannot both see the last slot. `api_requests` is now only an audit log, not the enforcement path. On `multi-user` it also holds the per-user evaluation cap and the two global caps (`limit_buckets` scopes `global_evaluations` and `global_requests`, key `all`), and `consumeDailyAllowance(userId, route, { role })` takes them in order: day, user evaluations, burst, global evaluations, global requests. Admins skip the evaluation and global caps. A refused request still spends one burst unit, so a client at a cap is throttled to the burst rate and `limit: "burst"` can appear for one at its daily cap. A database error midway rolls back the units taken in that call. Window starts come from one JS `Date` per call. `consumeDailyAllowanceAt`, `consumeLimitAt` and `refundLimit` are test-only exports. The three Gemini routes pass the role, and `requireUser` is their first await, so maintenance and disabled refusals come before any cap or Gemini call (a structure test pins it).
 - `lib/db-guard.ts` — **the seam that makes a database failure legible.** `dbCall(step, fn)` labels a call; `DatabaseError` digs the SQLSTATE out of drizzle's wrapper; `databaseFailure(log, error)` turns it into a classified 503. The five codes meaning the schema is behind the code get `errorKind: "schema_behind"` and a message saying retrying will not help.
 - `lib/schema-state.ts` — compares applied migrations against the journal. Pure: the health route feeds it the journal by import, `scripts/db-check.mts` by `fs`.
 - `lib/log.ts` — structured logging. One JSON line per request with a request id, route, user id, status, duration and error kind, and **never** audio, transcripts, prompts or secrets. `errorResponse()` is how routes reply, so no handler can accidentally return a stack.
@@ -232,7 +251,7 @@ System by default; a System / Light / Dark switch (`components/ThemeToggle.tsx`)
 - Use native elements where they exist: `<dialog>` with `showModal()` for sheets (focus trap, Escape, focus return for free), real radio inputs for the theme switch.
 - Forced-colors mode keeps the borders that colour was drawing.
 
-**Navigation**: a sidebar when the window is at least 48rem wide **and** 35rem (560px) tall; the bottom tab bar (Home, Practise, History, Progress, More) everywhere else, landscape phones included. **The sidebar never scrolls** (`overflow: hidden`): it tightens its spacing below 46rem tall and drops the section label below 38rem, and the height condition hands short windows to the bottom bar rather than clip sign-out. 560px is the shortest window measured to fit. Every media query that chooses between the two layouts must use the same pair of conditions - see the comment at the top of `app/styles/shell.css`. Both live in one `<nav>` landmark; CSS shows exactly one, so the hidden one is out of the accessibility tree. Safe areas are handled with `viewport-fit=cover` and `env(safe-area-inset-*)`.
+**Navigation**: a sidebar when the window is at least 48rem wide **and** 38rem tall **and** 608px tall (rem and px both, because row heights are fixed px but a media query's rem follows the browser's default font size); the bottom tab bar (Home, Practise, History, Progress, More) everywhere else, landscape phones included. **The sidebar never scrolls** (`overflow: hidden`): it tightens its spacing between 38 and 44rem tall and goes compact between 44 and 48rem tall, and the height condition hands short windows to the bottom bar rather than clip sign-out. **38rem and 608px are arithmetic from the CSS (the admin sidebar is about 581px plus a 24px margin), not measured.** The bottom bar is `(max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px)`. Every media query that chooses between the two layouts must use the same conditions - see the comment at the top of `app/styles/shell.css`. Both live in one `<nav>` landmark; CSS shows exactly one, so the hidden one is out of the accessibility tree. Safe areas are handled with `viewport-fit=cover` and `env(safe-area-inset-*)`.
 
 **The practice loop** (`app/styles/practice.css`, Stage 2):
 
@@ -287,14 +306,14 @@ Phases 1 to 5, feature A, UI redesign Stages 1 and 2, hardening round 2 and the 
 - The full `SMOKE_TEST.md` checklist passed, as reported by the owner: sign-in, a recorded and marked Part 1 session, results, retry and compare, history after a reload, progress, saving a phrase, and sign-out.
 - The rotated database password is in use (health reachable after the redeploy).
 - `npm run smoke` passes all 9 anonymous checks: health, schema counts, route protection, the 401 JSON contract and the security headers.
-- Lint, typecheck, build and 268 offline tests pass on `main`. The 22 database tests pass against `dev`.
+- Lint, typecheck, build and 431 offline tests pass on `main`. The 22 database tests pass against `dev`.
 
 **Not verified in production:**
 
 - Sign-in by `ALLOWED_GITHUB_IDS`. It is not set in Vercel yet, so production still uses the deprecated email list (and logs a warning on each sign-in). `DEPLOY.md` section 3a has the rollout.
 - Which devices the checklist ran on. `SMOKE_TEST.md` asks for iPhone Safari, Android Chrome and desktop; if one was skipped, the level meter on iPhone Safari is the part most worth re-checking.
 
-**What matters next:** switch the allowlist to `ALLOWED_GITHUB_IDS`, then the stable-identity fix (see "User identity"), so that an email change on GitHub cannot strand the history that now exists in production.
+**What matters next:** the owner's manual rollout of the `multi-user` branch, `DEPLOY.md` section 9, in order: snapshot, apply `0008`, link the owner account and verify **before** the merge, set the env vars, merge, then the test account. After that, the live-run checks listed at the end of that section. Fill in the privacy page's Gemini-terms placeholder before inviting anyone. The `ALLOWED_GITHUB_IDS` switch and the stable-identity fix below are superseded by that rollout (the multi-user branch retires the allowlist and keys accounts by provider id), so do not do them separately on `main`.
 
 ### What the 27 November outage changed
 
@@ -311,13 +330,14 @@ Known limitations, recorded rather than hidden:
 - The notebook search uses `ILIKE '%...%'`, which no btree index can serve. Fine at this size; `pg_trgm` would be the fix if it ever is not.
 - **Preview deployments have no database** (since 29 Nov 2026). `DATABASE_URL` in Vercel was narrowed to Production only, so a preview can no longer read or write real data. Previews' data pages fail, and preview sign-in never worked, because the OAuth callback is production-only. `DEPLOY.md` section 2 has the steps to give Preview the `dev` branch instead.
 - The `dev` branch's expiry was removed on 29 Nov 2026; it no longer gets deleted on 2026-12-26.
-- The Neon snapshot branches (`before-0002-0006`, `sqlcheck-phase4`, `before-0006`, `before-0007`) were deleted on 29 Nov at the owner's request. Only `production` and `dev` remain. The point-in-time restore window on this project is **6 hours** (`history_retention_seconds = 21600`), not the 7 days `DEPLOY.md` sections 6 and 7 state. Take a snapshot branch before any risky production change.
+- The Neon snapshot branches (`before-0002-0006`, `sqlcheck-phase4`, `before-0006`, `before-0007`) were deleted on 29 Nov at the owner's request. Only `production` and `dev` remain. The point-in-time restore window on this project is **6 hours** (`history_retention_seconds = 21600`), and `DEPLOY.md` sections 6 and 7 say the same. Take a snapshot branch before any risky production change.
 - Two calibration fixtures still score above their labels; see `CALIBRATION_REVIEW.md`.
 - The phone checklist was reported passed on 29 Nov; rerun `SMOKE_TEST.md` after any change to the practice loop.
 - A failed API call now shows a copyable 8-character reference under the message (since `ee3f59d`). It has not yet been seen on a real error in production, and finding a log line by that prefix in Vercel's search is untested.
 - The segmented control (the theme switch and the part/source filters) has 36px options. That is below the project's 44px tap rule, though it meets WCAG 2.2 AA's 24px. The fix is `.segmented__option span { min-height: var(--tap-min) }`; it has not been made, because it changes the control's height and needs a look at the narrow sidebar.
 - `retrySeries` in `lib/db/progress.ts` does not return `overallCore`. Nothing renders it today, only `GET /api/progress`; add it before charting retries.
-- `app/login/page.tsx` still has a comment saying `ALLOWED_EMAILS` decides who gets in. It is a comment only; it was left alone because round 2 did not touch page files.
+- Page data queries are not wrapped in `dbCall`, so a database error in a page can log drizzle's text, which includes query parameters. Pre-existing and carried forward from the Stage 3 security review; API routes are unaffected.
+- `app/login/page.tsx` had a comment about `ALLOWED_EMAILS` on `main`. The page is rewritten on `multi-user`, where that comment is gone.
 - Promoting a preview deployment to production does not rebuild, so it bypasses the schema gate.
 
 **Model choice.** `GEMINI_MODEL` is `gemini-3.5-flash-lite`, chosen in phase 2 because `gemini-4-hydrogen` allows only 5 requests per minute on the free tier. `npm run calibrate` is the tool for revisiting it.
@@ -325,6 +345,8 @@ Known limitations, recorded rather than hidden:
 The plan's five phases are all built. Anything further is new scope: the Gemini Live API, a second user, or retrying guest mode from the backup branch.
 
 ## User identity (known weakness, not yet fixed)
+
+**Fixed on the `multi-user` branch, NOT in production.** There, accounts are keyed by provider id (`accounts`: `(provider, provider_account_id)`), `users.email` is information rather than identity, and an email change on GitHub no longer creates a new empty row (`MULTI_USER.md` sections 1 and 8). Production runs `main`, which still has the weakness below until Stage 3 is merged and the owner's row is linked with `scripts/link-owner-account.mts`. Everything under this heading describes `main`.
 
 **Sign-in is decided by GitHub id, but the `users` row is still found by
 email.** `ensureUser(email)` in `lib/db/users.ts` looks the row up by

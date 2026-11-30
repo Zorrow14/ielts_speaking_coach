@@ -689,6 +689,30 @@
   }
 
   /* =====================================================================
+     Divider: a rule with a word in the middle ("or"). Border tokens only;
+     the word is real text, so the separation is not carried by the line.
+     ===================================================================== */
+
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    color: var(--color-text-muted);
+    font-size: var(--text-sm);
+  }
+
+  .divider::before,
+  .divider::after {
+    content: "";
+    flex: 1;
+    border-top: var(--border-width) solid var(--color-border);
+  }
+
+  .divider__text {
+    flex: none;
+  }
+
+  /* =====================================================================
      Messages: alert (something went wrong), notice (good to know), toast
      ===================================================================== */
 
@@ -838,7 +862,7 @@
   }
 
   /* On a phone, a dialog becomes a sheet attached to the bottom edge. */
-  @media (max-width: 47.99rem), (max-height: 34.99rem) {
+  @media (max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px) {
     .dialog--sheet {
       margin: auto 0 0;
       width: 100%;

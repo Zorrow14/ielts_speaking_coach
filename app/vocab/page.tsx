@@ -6,12 +6,11 @@
  * and delete are per-row.
  */
 import Link from "next/link";
-import { auth } from "@/auth";
+import { requirePageUser } from "@/lib/auth/session";
 import Icon from "@/components/Icon";
 import SaveToNotebook from "@/components/SaveToNotebook";
 import SegmentedField from "@/components/SegmentedField";
 import VocabList from "@/components/VocabList";
-import { ensureUser } from "@/lib/db/users";
 import { listVocab, vocabCounts, type VocabSource } from "@/lib/db/vocab";
 import { VOCAB_SOURCES } from "@/lib/schemas";
 
@@ -41,16 +40,7 @@ export default async function VocabPage({
   searchParams: Promise<{ search?: string; source?: string }>;
 }) {
   const query = await searchParams;
-  const session = await auth();
-  const email = session?.user?.email;
-  if (!email) {
-    return (
-      <main className="shell">
-        <p className="alert">You need to sign in to see your notebook.</p>
-      </main>
-    );
-  }
-  const userId = session.user.id ?? (await ensureUser(email));
+  const userId = (await requirePageUser()).id;
 
   const source: VocabSource = VOCAB_SOURCES.includes(
     query.source as VocabSource,
