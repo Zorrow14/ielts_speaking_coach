@@ -43,8 +43,9 @@ describe("admin form parsing", () => {
     assert.deepEqual(parseLabel("a".repeat(61)), { ok: false });
     assert.deepEqual(parseLabel("a\nb"), { ok: false });
     assert.deepEqual(parseLabel(["x"]), { ok: false });
-    for (const bad of ["", "", "​", "‏", " ", " ", "‮", "⁦", "⁩", "﻿", ""]) {
-      assert.deepEqual(parseLabel(`a${bad}b`), { ok: false }, `rejects U+${bad.charCodeAt(0).toString(16)}`);
+    const invisible = ["\u0000", "\u0007", "\u007f", "\u0085", "\u009f", "\u200b", "\u200d", "\u200f", "\u2028", "\u2029", "\u202e", "\u2066", "\u2069", "\ufeff", "\u061c", "\u2060", "\u2064", "\u00ad", "\u180e", "\u{e0041}", "\u{e007f}"];
+    for (const bad of invisible) {
+      assert.deepEqual(parseLabel(`a${bad}b`), { ok: false }, `rejects U+${bad.codePointAt(0)!.toString(16)}`);
     }
     assert.deepEqual(parseLabel("Zoë é 日本"), { ok: true, label: "Zoë é 日本" });
   });

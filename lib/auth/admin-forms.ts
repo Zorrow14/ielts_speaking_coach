@@ -51,7 +51,8 @@ export function parseLabel(raw: unknown): { ok: true; label: string | null } | {
   if (typeof raw !== "string") return { ok: false };
   const text = raw.trim();
   if (text === "") return { ok: true, label: null };
-  if (/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]/.test(text)) return { ok: false };
+  // Control, format (zero-width, bidi, soft hyphen, BOM, tags) and line/paragraph separators.
+  if (/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/u.test(text)) return { ok: false };
   if ([...text].length > MAX_LABEL_LENGTH) return { ok: false };
   return { ok: true, label: text };
 }
