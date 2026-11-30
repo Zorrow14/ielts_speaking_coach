@@ -160,7 +160,7 @@ export default async function AdminPage({
                             : "button button--danger button--tiny"
                         }
                       >
-                        {disabled ? "Enable account" : "Disable account"}
+                        {disabled ? "Enable account" : "Disable and sign out"}
                       </button>
                     </form>
                   </div>
