@@ -3,7 +3,7 @@
  * paths, login error classification, forms, invite codes and email tokens.
  */
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { RequestLog } from "../../lib/log";
 import { classifyLoginError } from "../../lib/auth/login-errors";
 import {
@@ -26,6 +26,24 @@ import {
   looksLikeToken,
   newToken,
 } from "../../lib/auth/secret-token";
+
+// The functions under test default to process.env when given undefined. A
+// developer's .env.local (SIGNUP_MODE=invite, APP_BASE_URL=...) must not change
+// what these tests see, so the variables are cleared here and restored after.
+const ENV_KEYS = ["SIGNUP_MODE", "APP_BASE_URL"] as const;
+const savedEnv: Record<string, string | undefined> = {};
+before(() => {
+  for (const key of ENV_KEYS) {
+    savedEnv[key] = process.env[key];
+    delete process.env[key];
+  }
+});
+after(() => {
+  for (const key of ENV_KEYS) {
+    if (savedEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = savedEnv[key];
+  }
+});
 
 describe("messageFor", () => {
   it("every contract code from MULTI_USER.md 11 and 11a has text", () => {

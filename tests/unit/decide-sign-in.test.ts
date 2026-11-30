@@ -4,8 +4,26 @@
  * fail-closed case: a missing or malformed setting only ever shuts the door.
  */
 import assert from "node:assert/strict";
-import { describe, it } from "node:test";
+import { after, before, describe, it } from "node:test";
 import { decideSignIn, type SignInInput } from "../../lib/auth/decide-sign-in";
+
+// The functions under test default to process.env when given undefined. A
+// developer's .env.local (SIGNUP_MODE=invite, APP_BASE_URL=...) must not change
+// what these tests see, so the variables are cleared here and restored after.
+const ENV_KEYS = ["SIGNUP_MODE", "APP_BASE_URL"] as const;
+const savedEnv: Record<string, string | undefined> = {};
+before(() => {
+  for (const key of ENV_KEYS) {
+    savedEnv[key] = process.env[key];
+    delete process.env[key];
+  }
+});
+after(() => {
+  for (const key of ENV_KEYS) {
+    if (savedEnv[key] === undefined) delete process.env[key];
+    else process.env[key] = savedEnv[key];
+  }
+});
 
 const INVITE = { inviteId: "11111111-1111-4111-8111-111111111111" };
 const ACCOUNT = { userId: "22222222-2222-4222-8222-222222222222", disabledAt: null };
