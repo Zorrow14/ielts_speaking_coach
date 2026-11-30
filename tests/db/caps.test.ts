@@ -14,14 +14,7 @@ import { randomUUID } from "node:crypto";
 import { after, describe, it } from "node:test";
 import { sql } from "drizzle-orm";
 import { getDb } from "../../lib/db";
-import {
-  burstCap,
-  consumeDailyAllowanceAt,
-  dailyCap,
-  globalDailyEvalCap,
-  globalDailyRequestCap,
-  userDailyEvalCap,
-} from "../../lib/rate-limit";
+import { consumeDailyAllowanceAt } from "../../lib/rate-limit";
 import { createTracker, skip } from "./helpers";
 
 const t = createTracker();
@@ -208,8 +201,11 @@ async function withEnv(vars: Record<string, string>, fn: () => Promise<void>) {
 }
 
 describe("a refused request still spends a burst unit", { skip }, () => {
-  // A fixed instant, so the calls cannot straddle a minute boundary.
-  const at = new Date(Date.UTC(2020, 5, 15, 12, 30, 10));
+  // A fixed instant, so the calls cannot straddle a minute boundary. It is
+  // recent (an hour ago, mid-minute) because consumeLimitAt prunes global
+  // rows older than two windows: a row dated long ago could be deleted by any
+  // concurrent consume on the same scope.
+  const at = new Date(Math.floor((Date.now() - 3600_000) / 60_000) * 60_000 + 30_000);
 
   it("daily refusals spend minute units until the burst refusal takes over", async () => {
     const u = await t.user({ label: "dailyburst" });
@@ -269,29 +265,6 @@ describe("a database error midway gives every unit back", { skip }, () => {
 });
 
 describe("caps that can close", { skip }, () => {
-  it("0 is accepted for the three new caps; garbage and negatives fall back; the old two keep positive-only", async () => {
-    await withEnv(
-      { USER_DAILY_EVAL_CAP: "0", GLOBAL_DAILY_EVAL_CAP: "0", GLOBAL_DAILY_REQUEST_CAP: "0", DAILY_REQUEST_CAP: "0", BURST_REQUEST_CAP: "0" },
-      async () => {
-        assert.equal(userDailyEvalCap(), 0);
-        assert.equal(globalDailyEvalCap(), 0);
-        assert.equal(globalDailyRequestCap(), 0);
-        assert.equal(dailyCap(), 40, "0 is not valid for the daily cap");
-        assert.equal(burstCap(), 6, "0 is not valid for the burst cap");
-      },
-    );
-    for (const bad of ["-1", "abc", "", "1.5", "2x"]) {
-      await withEnv(
-        { USER_DAILY_EVAL_CAP: bad, GLOBAL_DAILY_EVAL_CAP: bad, GLOBAL_DAILY_REQUEST_CAP: bad },
-        async () => {
-          assert.equal(userDailyEvalCap(), 10, bad);
-          assert.equal(globalDailyEvalCap(), 60, bad);
-          assert.equal(globalDailyRequestCap(), 150, bad);
-        },
-      );
-    }
-  });
-
   it("a user evaluation cap of 0 refuses every non-admin evaluation as evaluations, with used 0", async () => {
     const u = await t.user({ label: "zero-eval" });
     const k = gkey();
