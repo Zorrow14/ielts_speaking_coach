@@ -76,7 +76,8 @@ export default function TermsPage() {
           What you say and write stays yours. It is used only to give you
           feedback. See the <Link href="/privacy">privacy page</Link> for what
           is stored. You can download or delete it at any time in{" "}
-          <Link href="/settings">Settings</Link>.
+          <Link href="/settings">Settings</Link>. Download stays available even
+          while the app is paused for maintenance.
         </p>
       </section>
 

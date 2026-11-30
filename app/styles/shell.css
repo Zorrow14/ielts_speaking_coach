@@ -25,9 +25,15 @@
  * fits. Re-do the sum if a link, the theme switch or a spacing token changes.
  *
  * Every media query that chooses between the two layouts uses exactly
- *   sidebar:     (min-width: 48rem) and (min-height: 38rem)
- *   bottom bar:  (max-width: 47.99rem), (max-height: 37.99rem)
- * including the ones in components.css (.dialog--sheet) and practice.css
+ *   sidebar:     (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px)
+ *   bottom bar:  (max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px)
+ * Both units are needed. A media query's rem is the browser's DEFAULT font
+ * size (16px normally, 14px for someone who lowered it), but nearly every
+ * sidebar row is a fixed-px height (44px tap targets). At a 14px default,
+ * 38rem is only 532px while an admin's sidebar needs about 581px, so rem alone
+ * would clip. Requiring the larger of the two keeps the sidebar only where it
+ * fits. The tightening bands below keep their rem upper bounds but share the
+ * same lower bounds. Including the ones in components.css (.dialog--sheet) and practice.css
  * (the recorder dock). Change them together.
  *
  * Both navs are rendered by components/Nav.tsx; CSS shows exactly one, so the
@@ -48,7 +54,7 @@
     padding-bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
   }
 
-  @media (min-width: 48rem) and (min-height: 38rem) {
+  @media (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px) {
     .app:has(> .nav) {
       display: grid;
       grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
@@ -167,7 +173,7 @@
     background: var(--color-accent);
   }
 
-  @media (min-width: 48rem) and (min-height: 38rem) {
+  @media (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px) {
     /*
      * Pinned to the viewport while the page scrolls beside it.
      *
@@ -335,7 +341,7 @@
   /* Placed after the base nav rules on purpose: at equal specificity the
      later rule wins, so these must come last to tighten anything. */
   /* Short windows, e.g. a laptop with the browser's toolbars showing. */
-  @media (min-width: 48rem) and (min-height: 38rem) and (max-height: 48rem) {
+  @media (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px) and (max-height: 48rem) {
     .nav__sidebar {
       gap: var(--space-3);
       padding-block: var(--space-4);
@@ -353,7 +359,7 @@
 
   /* Very short: drop the section label, which is the one purely
      decorative row, rather than clip a real destination. */
-  @media (min-width: 48rem) and (min-height: 38rem) and (max-height: 44rem) {
+  @media (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px) and (max-height: 44rem) {
     .nav__group-label {
       display: none;
     }
