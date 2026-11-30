@@ -16,7 +16,7 @@ import { PgTable as PgTableClass } from "drizzle-orm/pg-core";
 import { getDb } from "../../lib/db";
 import * as schema from "../../lib/db/schema";
 import { deleteAccount, AccountDeleteContention } from "../../lib/db/account";
-import { setUserDisabled } from "../../lib/db/admin";
+import { countUsers, listUsersForAdmin, setUserDisabled } from "../../lib/db/admin";
 import { clearInviteLabel, createInvite, listInvites, revokeInvite } from "../../lib/db/invites";
 import { loadSessionUser } from "../../lib/db/identity";
 import { createResetToken, createSignupToken } from "../../lib/db/tokens";
@@ -333,5 +333,66 @@ describe("admin-gated invites", { skip }, () => {
     const after = (await listInvites(admin)).find((r) => r.id === made.id);
     assert.equal(after?.status, "active");
     assert.equal(after?.label, "for a friend");
+  });
+});
+
+describe("countUsers and listUsersForAdmin", { skip }, () => {
+  it("returns data for an enabled admin, with providers, verified flag and last activity", async () => {
+    const admin = await t.user({ label: "ls-admin", role: "admin" });
+    const idle = await t.user({ label: "ls-idle", verified: false });
+    const busy = await t.user({ label: "ls-busy", verified: true });
+    const db = getDb();
+    await db.execute(sql`
+      insert into accounts (user_id, provider, provider_account_id) values
+        (${busy}, 'google', ${`g-${randomUUID()}`}),
+        (${busy}, 'github', ${`h-${randomUUID()}`})
+    `);
+    await db.execute(sql`
+      insert into sessions (user_id, part, started_at) values (${busy}, 1, '2026-01-02T10:00:00Z')
+    `);
+    await db.execute(sql`
+      insert into api_requests (user_id, route, created_at) values (${busy}, 'question', '2026-01-05T10:00:00Z')
+    `);
+
+    assert.ok((await countUsers(admin)) >= 3);
+    const rows = await listUsersForAdmin(admin, 5000);
+    const byId = new Map(rows.map((r) => [r.id, r]));
+
+    const b = byId.get(busy);
+    assert.ok(b);
+    assert.equal(b.emailVerified, true);
+    assert.deepEqual([...b.providers].sort(), ["github", "google"]);
+    assert.equal(b.lastActiveAt?.toISOString(), "2026-01-05T10:00:00.000Z", "the later of session and request");
+    assert.equal(b.role, "user");
+    assert.equal(b.disabledAt, null);
+
+    const i = byId.get(idle);
+    assert.ok(i);
+    assert.equal(i.emailVerified, false);
+    assert.deepEqual(i.providers, []);
+    assert.equal(i.lastActiveAt, null);
+
+    assert.equal(byId.get(admin)?.role, "admin");
+
+    // Newest first.
+    for (let n = 1; n < rows.length; n++) {
+      assert.ok(rows[n - 1].createdAt.getTime() >= rows[n].createdAt.getTime());
+    }
+    assert.equal((await listUsersForAdmin(admin, 1)).length, 1);
+
+    // Account fields only: nothing from practice data.
+    assert.deepEqual(Object.keys(b).sort(), [
+      "createdAt", "disabledAt", "email", "emailVerified", "id", "lastActiveAt", "providers", "role",
+    ]);
+  });
+
+  it("returns nothing for a non-admin, a disabled admin, or an unknown actor", async () => {
+    const plain = await t.user({ label: "ls-plain" });
+    const off = await t.user({ label: "ls-off", role: "admin" });
+    await getDb().execute(sql`update users set disabled_at = now() where id = ${off}`);
+    for (const actor of [plain, off, randomUUID()]) {
+      assert.equal(await countUsers(actor), 0);
+      assert.deepEqual(await listUsersForAdmin(actor), []);
+    }
   });
 });
