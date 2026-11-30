@@ -3,6 +3,7 @@ import NextAuth, { CredentialsSignin } from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { authConfig } from "./auth.config";
 import { authLogger, logAuthFailure } from "@/lib/auth/auth-log";
+import { runAuthorize } from "@/lib/auth/authorize";
 import { clientIp } from "@/lib/auth/client-ip";
 import { decideSignIn, type DenyReason } from "@/lib/auth/decide-sign-in";
 import { open } from "@/lib/auth/keys";
@@ -42,54 +43,36 @@ class UnavailableSignin extends CredentialsSignin {
 
 type AuthorizeInput = Partial<Record<string, unknown>>;
 
-const MAX_EMAIL_LENGTH = 254;
-const MAX_PASSWORD_INPUT = 1024;
-
 /**
- * Order matters, and each step is deliberate:
- *   1. consume the pair, account and IP limits FIRST, before any hashing, so a
- *      flood cannot exhaust memory with scrypt;
- *   2. look the user up (verified email and a password only);
- *   3. verify against the dummy hash when there is no user, so the response
- *      takes the same time either way;
- *   4. one error for every failure, including a refused limit.
+ * The order of operations lives in lib/auth/authorize.ts (unit tested with
+ * fakes). This wires the real dependencies and turns the outcome into the
+ * CredentialsSignin Auth.js expects.
  */
 async function authorizeCredentials(
   credentials: AuthorizeInput,
   request: Request,
 ): Promise<{ id: string } | null> {
-  try {
-    const email = typeof credentials.email === "string" ? credentials.email.trim() : "";
-    const password = typeof credentials.password === "string" ? credentials.password : "";
-
-    const allowed = await consumeLoginLimits(
-      email.slice(0, MAX_EMAIL_LENGTH),
-      clientIp(request.headers),
-    );
-    if (!allowed) throw new CredentialsSignin();
-
-    const plausible =
-      email.length > 0 &&
-      email.length <= MAX_EMAIL_LENGTH &&
-      password.length > 0 &&
-      password.length <= MAX_PASSWORD_INPUT;
-
-    const user = plausible
-      ? await dbCall("findCredentialsUser", () => findCredentialsUser(email))
-      : null;
-    const correct = await verifyPassword(
-      plausible ? password : "x",
-      user?.passwordHash ?? DUMMY_HASH,
-    );
-
-    if (!user || !correct || !plausible) throw new CredentialsSignin();
-    if (user.disabledAt) throw new DisabledSignin();
-    return { id: user.userId };
-  } catch (error) {
-    if (error instanceof CredentialsSignin) throw error;
-    logAuthFailure("auth_authorize_failed", error);
+  const outcome = await runAuthorize(
+    {
+      consumeLoginLimits,
+      findCredentialsUser: (email) =>
+        dbCall("findCredentialsUser", () => findCredentialsUser(email)),
+      verifyPassword,
+      dummyHash: DUMMY_HASH,
+    },
+    {
+      email: credentials.email,
+      password: credentials.password,
+      ip: clientIp(request.headers),
+    },
+  );
+  if (outcome.ok) return { id: outcome.userId };
+  if (outcome.code === "disabled") throw new DisabledSignin();
+  if (outcome.code === "unavailable") {
+    logAuthFailure("auth_authorize_failed", outcome.error);
     throw new UnavailableSignin();
   }
+  throw new CredentialsSignin();
 }
 
 /** Best effort: a cookie cleared inside a callback may not survive Auth.js's own response. */
