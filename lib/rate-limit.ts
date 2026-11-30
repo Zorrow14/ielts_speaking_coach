@@ -181,3 +181,87 @@ export async function usageToday(
     cap: dailyCap(),
   };
 }
+
+// ---------------------------------------------------------------------------
+// Non-user limits (MULTI_USER.md section 5): global and pre-sign-in counters
+// kept in `limit_buckets`, which holds only keyed hashes and counts.
+// ---------------------------------------------------------------------------
+
+export type LimitScope =
+  | "global_evaluations"
+  | "global_requests"
+  | "login_pair"
+  | "login_account"
+  | "login_ip"
+  | "signup_ip"
+  | "reset_ip"
+  | "token_ip"
+  | "email_send";
+
+const HOUR = 3600;
+const DAY = 86400;
+
+/**
+ * Single source of truth for each scope's window and default cap. The two
+ * global scopes are daily and take their cap from the environment, so they
+ * have no default here.
+ */
+export const LIMITS: Readonly<
+  Record<LimitScope, Readonly<{ windowSeconds: number; cap?: number }>>
+> = Object.freeze({
+  global_evaluations: Object.freeze({ windowSeconds: DAY }),
+  global_requests: Object.freeze({ windowSeconds: DAY }),
+  login_pair: Object.freeze({ windowSeconds: HOUR, cap: 10 }),
+  login_account: Object.freeze({ windowSeconds: HOUR, cap: 50 }),
+  login_ip: Object.freeze({ windowSeconds: HOUR, cap: 30 }),
+  signup_ip: Object.freeze({ windowSeconds: DAY, cap: 10 }),
+  reset_ip: Object.freeze({ windowSeconds: HOUR, cap: 10 }),
+  token_ip: Object.freeze({ windowSeconds: HOUR, cap: 20 }),
+  email_send: Object.freeze({ windowSeconds: HOUR, cap: 3 }),
+});
+
+/**
+ * Claims one unit of a non-user limit. Returns true if allowed.
+ *
+ * One statement: the window start is computed once in SQL (aligned to the
+ * window length), the row is inserted or incremented only while below the cap,
+ * and the same statement deletes this scope's rows older than two windows so
+ * the table prunes itself. The key is never logged; callers pass a hash.
+ */
+export async function consumeLimit(
+  scope: LimitScope,
+  keyHash: string,
+  cap: number,
+): Promise<boolean> {
+  if (!Object.prototype.hasOwnProperty.call(LIMITS, scope)) {
+    throw new Error("consumeLimit: unknown scope");
+  }
+  if (typeof keyHash !== "string" || keyHash.length === 0) {
+    throw new Error("consumeLimit: keyHash must be a non-empty string");
+  }
+  if (!Number.isInteger(cap) || cap < 1) {
+    throw new Error("consumeLimit: cap must be an integer >= 1");
+  }
+  const w = LIMITS[scope].windowSeconds;
+
+  const result = await getDb().execute(sql`
+    with w as (
+      select to_timestamp(
+               floor(extract(epoch from now()) / ${w}::double precision)
+               * ${w}::double precision
+             ) as start
+    ),
+    pruned as (
+      delete from limit_buckets
+       where scope = ${scope}
+         and window_start < (select start from w) - make_interval(secs => ${2 * w}::double precision)
+    )
+    insert into limit_buckets (scope, key_hash, window_start, used)
+    select ${scope}, ${keyHash}, w.start, 1 from w
+    on conflict (scope, key_hash, window_start) do update
+      set used = limit_buckets.used + 1
+      where limit_buckets.used < ${cap}::int
+    returning used
+  `);
+  return result.rows.length > 0;
+}
