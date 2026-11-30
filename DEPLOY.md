@@ -24,6 +24,9 @@ into a chat, a commit, an issue, or a log.
 | `GEMINI_MODEL` | Model id | Currently `gemini-3.5-flash-lite`. See CLAUDE.md for why, and `npm run calibrate` before changing it. |
 | `DAILY_REQUEST_CAP` | Optional, default 40 | Combined daily cap across `/api/question`, `/api/evaluate` and `/api/model-answer`, per UTC day. |
 | `BURST_REQUEST_CAP` | Optional, default 6 | Requests allowed per clock minute. Stops a stuck retry burning the day's allowance. |
+| `USER_DAILY_EVAL_CAP` | Optional, default 10 (`multi-user` branch only) | Marked answers per non-admin user per UTC day. `0` closes it for non-admins. Admins exempt. |
+| `GLOBAL_DAILY_EVAL_CAP` | Optional, default 60 (`multi-user` branch only) | Marked answers per UTC day across all non-admin users. `0` closes it. |
+| `GLOBAL_DAILY_REQUEST_CAP` | Optional, default 150 (`multi-user` branch only) | Every Gemini request per UTC day across all non-admin users. Set it below the model's free-tier daily quota minus your own 40. `0` closes it. |
 
 `AUTH_URL` is only needed if Vercel's inferred URL is wrong; normally leave it
 unset.

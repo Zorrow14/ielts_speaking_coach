@@ -1,6 +1,6 @@
 # Multi-user design
 
-**Status: design approved by the owner on 30 Nov 2026 (items A–F approved). Stage 2 (schema and identity) is built on branch `multi-user` and migration `0008_public_firedrake` is applied to the Neon `dev` branch only (`db:check` 9/9). It is awaiting the owner's approval. Production is untouched: it is still at 8/8 (`0000`–`0007`), and nothing has been merged or deployed.** **Stage 3 (authentication) is built on `multi-user` and awaits the owner's approval; production is still untouched (8/8) and nothing is merged or deployed.** Stage 3 covers `auth.ts`, the sign-in decision, sessions, sign-up, verify and reset, the login and sign-up pages, and the email sender. Gate on 30 Nov 2026, run by the orchestrator: lint, typecheck and `npm run build` clean; 714/714 offline tests (`DATABASE_URL` empty); 791/791 against `dev` with 0 skipped; `db:check` on `dev` 9/9. A Stage 3 security review found no blockers and no highs, and its medium and low findings are fixed (commits `431d64a`, `ebc3847`, `8e25342`, `7a729e1`). Stages 4 onwards (limits wiring, settings, admin UI, export, privacy pages) are not built; where this file describes those, read "will". Two security reviews are incorporated:
+**Status: design approved by the owner on 30 Nov 2026 (items A–F approved). Stage 2 (schema and identity) is built on branch `multi-user` and migration `0008_public_firedrake` is applied to the Neon `dev` branch only (`db:check` 9/9). It is awaiting the owner's approval. Production is untouched: it is still at 8/8 (`0000`–`0007`), and nothing has been merged or deployed.** **Stage 3 (authentication) is built on `multi-user` and awaits the owner's approval; production is still untouched (8/8) and nothing is merged or deployed.** Stage 3 covers `auth.ts`, the sign-in decision, sessions, sign-up, verify and reset, the login and sign-up pages, and the email sender. Gate on 30 Nov 2026, run by the orchestrator: lint, typecheck and `npm run build` clean; 714/714 offline tests (`DATABASE_URL` empty); 791/791 against `dev` with 0 skipped; `db:check` on `dev` 9/9. A Stage 3 security review found no blockers and no highs, and its medium and low findings are fixed (commits `431d64a`, `ebc3847`, `8e25342`, `7a729e1`). **Stage 4 (limits and admin) is built on `multi-user` (commits up to `a6e6a36`); the owner asked for Stages 4 to 6 to run without stopping for approval in between, and will do the manual production steps after Stage 6.** Gate on `a6e6a36`, run by the orchestrator on 30 Nov 2026: lint, typecheck and `npm run build` clean; 767/767 offline tests (`DATABASE_URL` empty); 863/863 against `dev` with 0 skipped. Stage 4 adds no migration: `dev` is still 9/9, production is untouched at 8/8, and nothing is merged or deployed. A Stage 4 security review found no blockers and no highs; its one medium and nine lows are fixed except one low carried forward (section 11c). A re-review of those fixes was still running when this was written, so its result is not claimed. **Not verified: the admin page has never rendered in a browser, copy-to-clipboard and `useActionState` have not run against the real action, and the caps have not been exercised through the real routes with a signed-in session.** Stage 5 onwards (settings, export, deletion, privacy pages) is not described as built here; where this file describes those, read "will". Two security reviews are incorporated:
 - revision 2 addressed the first review's 1 blocker and 3 high findings;
 - revision 3 addresses the second review's 1 blocker (a session revived through Auth.js's public update trigger) and its medium and low findings.
 
@@ -429,7 +429,7 @@ New tests, by stage:
   - the extended log-word bans;
   - an unknown `?error=` code renders the default message;
   - `/verify` refuses in closed mode.
-- **Stage 4:**
+- **Stage 4 (done):**
   - cap order and refunds, including at a window boundary;
   - admin bypasses the global cap;
   - parallel requests at the last global slot;
@@ -639,6 +639,8 @@ None of these is confirmed, because each needs a real browser, a real deployment
 
 ### 11c. Stage 4 contract (limits and admin)
 
+Stage 4 is built; the contract below is what was written beforehand, and "Deviations from this contract" at the end of this section lists where the code differs.
+
 Written before Stage 4 starts. The owner approved Stage 3 on 30 Nov 2026 and asked for Stages 4 to 6 to run without stopping, so nothing here waits for a separate approval.
 
 **db-builder** (`lib/rate-limit.ts`, `lib/db/admin.ts`, `tests/db/`):
@@ -710,6 +712,20 @@ export async function listUsersForAdmin(adminId: string, limit?: number): Promis
 - The invite status and the user's disabled and verified state are shown as text badges, never by colour alone.
 - `Nav` shows an "Admin" entry only when `isAdmin` is true.
 - Styles go in `app/styles/pages.css`, inside a layer, using tokens only.
+
+**Deviations from this contract (what was built, 30 Nov 2026).**
+- **A refused request still spends one burst unit.** Without that, a client sitting at its daily or evaluation cap could retry without limit and each retry would take a database round trip. So such a client is throttled to the burst rate, and `limit: "burst"` can appear for a client that is really at its daily or evaluation cap. The earlier statement that "a refusal refunds every unit taken earlier" is therefore not quite true: it refunds every unit except the burst unit.
+- **The three new caps accept `0`**, meaning closed for non-admins. A garbage or negative value falls back to the default. `DAILY_REQUEST_CAP` and `BURST_REQUEST_CAP` are unchanged.
+- **Window starts are computed in JS from one `Date`** per call, so the app server's clock picks the window (not `select now()`). Each scope has its own window.
+- **A database error midway rolls back** the units taken in that call.
+- **Admins are exempt from the three new caps** (per-user evaluations, global evaluations, global requests), and still bound by `DAILY_REQUEST_CAP` and the burst cap.
+- **`/api/evaluate` creates its session only after the allowance is granted**, so a refused request leaves no empty session.
+- **Test-only export `consumeDailyAllowanceAt`** (with `consumeLimitAt` and `refundLimit`) takes a fixed time for the window-boundary tests. Nothing outside the tests should import them. A structure test enforcing that is **not yet written**; it is the one low review finding carried forward, to be added with the Stage 5 tests.
+- **`countUsers` and `listUsersForAdmin` take `adminId`**, as the note above says.
+- **No-op disable or enable** (the user is already in that state) changes nothing, including `session_version`.
+- **Label validation** rejects C1 control, zero-width, bidi, separator and BOM characters.
+- **Files built:** `app/admin/page.tsx`, `app/admin/data.ts`, `app/admin/actions.ts`, `lib/auth/admin-forms.ts` (strict form parsing), `adminMessageFor` in `lib/auth/messages.ts`, `countUsers`/`listUsersForAdmin` in `lib/db/admin.ts`, `components/InviteCreateForm.tsx`, and an Admin nav entry (shield icon). The disable button reads "Disable and sign out". The invite code is shown once, only in the server action's return value.
+- **Route order:** the three Gemini routes pass the database-read role, and `requireUser` is the first await in each; a structure test pins it.
 
 ### 11d. Stage 5 contract (settings, export, deletion, privacy, first-run notice)
 
@@ -801,9 +817,9 @@ export async function exportAccount(userId: string): Promise<AccountExport | nul
 |---|---|---|
 | `SIGNUP_MODE` | 3 | `closed` (default) or `invite`. `open` behaves as `closed`. |
 | `USERS_ENABLED` | 3 (read by the session helpers) | `0` puts the app in maintenance for non-admins. Unset or any other value means on. |
-| `USER_DAILY_EVAL_CAP` | 4 | default 10 |
-| `GLOBAL_DAILY_EVAL_CAP` | 4 | default 60 |
-| `GLOBAL_DAILY_REQUEST_CAP` | 4 | default 150 |
+| `USER_DAILY_EVAL_CAP` | 4 | default 10. Non-admin, `/api/evaluate` only. `0` closes it for non-admins; garbage or negative falls back to the default. |
+| `GLOBAL_DAILY_EVAL_CAP` | 4 | default 60. All non-admin users together, evaluate only. `0` closes it. |
+| `GLOBAL_DAILY_REQUEST_CAP` | 4 | default 150. All non-admin users together, every Gemini request. `0` closes it. |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | 3 | Google OAuth client |
 | `APP_BASE_URL` | 3 | absolute base for links in emails; must be https in production or no link is sent |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | 3 | Gmail SMTP through the built-in sender. The app password needs 2-Step Verification. Both must be set, or email is unavailable. |
