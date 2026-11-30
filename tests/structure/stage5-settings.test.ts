@@ -79,6 +79,22 @@ function callTexts(code: string, names: RegExp): string[] {
   return out;
 }
 
+/** (open, close) index range of the argument list of every call matching `names`. */
+function callSpans(code: string, names: RegExp): Array<[number, number]> {
+  const out: Array<[number, number]> = [];
+  const re = new RegExp(`(?:${names.source})\\s*\\(`, "g");
+  for (let m = re.exec(code); m; m = re.exec(code)) {
+    let depth = 1;
+    let i = m.index + m[0].length;
+    for (; i < code.length && depth > 0; i++) {
+      if (code[i] === "(") depth++;
+      else if (code[i] === ")") depth--;
+    }
+    out.push([m.index + m[0].length, i]);
+  }
+  return out;
+}
+
 const firstAwaitIsCallTo = (body: string, fn: string): boolean => {
   const at = body.indexOf("await ");
   return at >= 0 && body.slice(at + 6).trimStart().startsWith(`${fn}(`);
@@ -132,8 +148,34 @@ describe("GET /api/account/export", () => {
     assert.match(raw, /"Cache-Control":\s*"no-store"/);
     assert.match(raw, /"Content-Disposition":\s*`attachment;/);
   });
-  it("is counted against no cap", () => {
-    assert.doesNotMatch(code, /consumeDailyAllowance|consumeLimit|consumeLoginLimits|rate-limit/);
+  // Fails if: requireUser loses allowMaintenance (export dies in maintenance), the
+  // export limit is dropped or moved after exportAccount, the refusal stops being
+  // a 429 quota_export, the body stops streaming, or Gemini quota is spent on export.
+  it("takes requireUser(log, { allowMaintenance: true }) as its first await", () => {
+    assert.ok(firstAwaitIsCallTo(code, "requireUser"));
+    assert.match(raw, /await\s+requireUser\(\s*log\s*,\s*\{\s*allowMaintenance:\s*true\s*\}\s*\)/);
+  });
+  it("consumes the export_user limit with EXPORT_PER_HOUR, inside dbCall, before exportAccount", () => {
+    const limit = callTexts(raw, /dbCall/).filter((c) => /consumeLimit\s*\(/.test(c));
+    assert.equal(limit.length, 1, "exactly one dbCall wraps consumeLimit");
+    assert.match(limit[0], /consumeLimit\(\s*"export_user"/);
+    assert.match(limit[0], /EXPORT_PER_HOUR/);
+    const exportCalls = callTexts(code, /dbCall/).filter((c) => /exportAccount\s*\(/.test(c));
+    assert.equal(exportCalls.length, 1, "exportAccount must be inside dbCall");
+    assert.ok(
+      code.indexOf("consumeLimit(") > 0 && code.indexOf("consumeLimit(") < code.indexOf("exportAccount("),
+      "consumeLimit must come before exportAccount(",
+    );
+  });
+  it("replies 429 with errorKind quota_export on refusal", () => {
+    assert.match(raw, /errorResponse\(\s*log\s*,\s*429\b[\s\S]*?errorKind:\s*"quota_export"/);
+  });
+  it("streams the body through exportJsonStream", () => {
+    assert.match(code, /new Response\(\s*exportJsonStream\(/);
+  });
+  it("never spends Gemini quota and takes no other cap", () => {
+    assert.doesNotMatch(code, /consumeDailyAllowance|consumeLoginLimits/);
+    assert.equal([...code.matchAll(/consumeLimit\s*\(/g)].length, 1);
   });
   it("never passes the export or its JSON to a log call", () => {
     for (const call of callTexts(code, /log\.(?!finish)\w+|errorResponse|logAuthFailure|console\.\w+/)) {
@@ -207,6 +249,8 @@ describe("app/settings", () => {
   });
 
   it("settings code wraps every lib/db call in dbCall", () => {
+    // Fails if a db function is called outside the parentheses of a dbCall(...),
+    // even when a dbCall( sits just before it.
     for (const file of ["app/settings/data.ts", "app/settings/actions.ts", "lib/auth/first-run.ts"]) {
       const names = [...read(file).matchAll(/import\s*\{([^}]*)\}\s*from\s*"[^"]*\/db\/(?!users)[^"]*"/g)]
         .flatMap((m) => m[1].split(","))
@@ -214,13 +258,34 @@ describe("app/settings", () => {
         .filter((s) => /^[a-z]\w*$/.test(s));
       assert.ok(names.length > 0, `${file}: expected db imports`);
       const src = codeOnly(read(file));
+      const spans = callSpans(src, /dbCall/);
+      assert.ok(spans.length > 0, `${file}: expected dbCall usage`);
       for (const name of names) {
         for (const m of src.matchAll(new RegExp(`\\b${name}\\s*\\(`, "g"))) {
-          const before = src.slice(Math.max(0, m.index! - 260), m.index);
-          assert.match(before, /dbCall\(/, `${file}: ${name}( is called outside dbCall`);
+          const inside = spans.some(([a, b]) => m.index! > a && m.index! < b);
+          assert.ok(inside, `${file}: ${name}( is called outside dbCall(...)`);
         }
       }
     }
+  });
+
+  it("changePasswordAction saves through setPasswordIfUnchanged, and nothing in app/settings uses setPassword", () => {
+    // Fails if the compare-and-set is swapped for the blind setPassword.
+    const body = actions.changePasswordAction;
+    assert.match(body, /setPasswordIfUnchanged\s*\(/);
+    assert.doesNotMatch(body, /\bsetPassword\s*\(/);
+    const files = walk(join(ROOT, "app", "settings")).filter((f) => /\.(ts|tsx)$/.test(f));
+    assert.ok(files.length >= 3);
+    for (const f of files) {
+      assert.doesNotMatch(noComments(readFileSync(f, "utf8")), /\bsetPassword\b/, `${relative(ROOT, f)} uses setPassword`);
+    }
+  });
+
+  it("first-run reads getNoticeSeenAt, never getAccountSummary", () => {
+    // Fails if the notice check goes back to loading the whole account summary.
+    const src = codeOnly(read("lib/auth/first-run.ts"));
+    assert.match(src, /getNoticeSeenAt\s*\(/);
+    assert.doesNotMatch(src, /getAccountSummary/);
   });
 
   it("the settings page and its loader require the user", () => {
@@ -336,8 +401,9 @@ describe("/api/evaluate ordering", () => {
 describe("sidebar versus bottom bar thresholds", () => {
   // Fails if any stylesheet picks a layout with a different width/height pair,
   // for instance a leftover 35rem height.
-  const SIDEBAR = "(min-width: 48rem) and (min-height: 38rem)";
-  const BOTTOM = "(max-width: 47.99rem), (max-height: 37.99rem)";
+  const SIDEBAR = "(min-width: 48rem) and (min-height: 38rem) and (min-height: 608px)";
+  const BOTTOM = "(max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px)";
+  const BANDS = [`${SIDEBAR} and (max-height: 48rem)`, `${SIDEBAR} and (max-height: 44rem)`];
   const dir = join(ROOT, "app", "styles");
   const cssFiles = readdirSync(dir).filter((n) => n.endsWith(".css"));
   const queries: Array<{ file: string; q: string }> = [];
@@ -353,9 +419,20 @@ describe("sidebar versus bottom bar thresholds", () => {
       // Only queries that could choose between the two layouts: any height, or the 48rem width.
       if (!/height|47\.99rem|48rem/.test(q)) continue;
       if (q === "(min-width: 48rem)") continue; // page padding only; it picks no layout
-      const ok = q === BOTTOM || q === SIDEBAR || q.startsWith(`${SIDEBAR} and (max-height:`);
+      const ok = q === BOTTOM || q === SIDEBAR || BANDS.includes(q);
       assert.ok(ok, `${file}: @media ${q} is not the sidebar pair, the bottom-bar pair, or a band within the sidebar`);
     }
+  });
+
+  it("every layout query carries BOTH the rem and the px height condition", () => {
+    // Fails if a layout-choosing query has a height in one unit only.
+    let seen = 0;
+    for (const { file, q } of queries) {
+      if (!/height/.test(q)) continue;
+      seen++;
+      assert.ok(/height:\s*[\d.]+rem/.test(q) && /height:\s*[\d.]+px/.test(q), `${file}: @media ${q} lacks the rem or the px height`);
+    }
+    assert.ok(seen >= 5, "expected the layout queries");
   });
 
   it("no stylesheet or comment mentions the retired 35rem / 560px height", () => {
@@ -367,5 +444,17 @@ describe("sidebar versus bottom bar thresholds", () => {
   it("the shell.css header documents the same pair", () => {
     const head = readFileSync(join(dir, "shell.css"), "utf8").slice(0, 2000);
     assert.ok(head.includes(SIDEBAR) && head.includes(BOTTOM));
+  });
+});
+
+describe("maintenance bypass is confined to the export route", () => {
+  // Fails if allowMaintenance appears in any app/ file other than the export route.
+  it("allowMaintenance appears in no other file under app/", () => {
+    const files = walk(join(ROOT, "app")).filter((f) => /\.(ts|tsx|mts)$/.test(f));
+    assert.ok(files.length > 30);
+    const users = files
+      .filter((f) => /allowMaintenance/.test(readFileSync(f, "utf8")))
+      .map((f) => relative(ROOT, f).split(sep).join("/"));
+    assert.deepEqual(users, ["app/api/account/export/route.ts"]);
   });
 });

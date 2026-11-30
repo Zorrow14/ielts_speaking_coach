@@ -117,7 +117,7 @@ describe("every API route is authenticated", () => {
       // The route must go through requireUser(log) / requireAdmin(log). A bare
       // `await auth()` is no longer accepted: only lib/auth may call it.
       const calls = [
-        ...source.matchAll(/(\w+)\s*=\s*await\s+require(?:User|Admin)\(\s*log\s*\)/g),
+        ...source.matchAll(/(\w+)\s*=\s*await\s+require(?:User|Admin)\(\s*log\s*(?:,\s*\{\s*allowMaintenance:\s*true\s*\}\s*)?\)/g),
       ];
       assert.ok(calls.length > 0, `${rel} never calls requireUser(log) or requireAdmin(log)`);
       assert.ok(!/\bawait auth\(\)/.test(source), `${rel} calls auth() itself`);
@@ -149,6 +149,7 @@ describe("data access always filters by user", () => {
     join("lib", "db", "queries.ts"),
     join("lib", "db", "progress.ts"),
     join("lib", "db", "vocab.ts"),
+    join("lib", "db", "account.ts"),
   ];
 
   for (const rel of DATA_FILES) {
@@ -161,6 +162,22 @@ describe("data access always filters by user", () => {
       );
     });
   }
+
+  it("every select in exportAccount filters by the caller's id", () => {
+    // Fails if a statement is added to the export batch without a where on userId
+    // (or users.id for the profile).
+    const source = readFileSync(join(ROOT, "lib", "db", "account.ts"), "utf8");
+    const body = source.slice(source.indexOf("export async function exportAccount"));
+    const selects = body.split(/\bdb\s*\.\s*select\(/).slice(1);
+    assert.ok(selects.length >= 8, `expected 8 selects, found ${selects.length}`);
+    for (const sel of selects) {
+      assert.match(
+        sel.slice(0, 400),
+        /\.where\(\s*eq\(\s*(?:users\.id|\w+\.userId)\s*,\s*userId\s*\)\s*\)/,
+        `a select in exportAccount has no where on the caller's id: ${sel.slice(0, 60)}`,
+      );
+    }
+  });
 
   it("every exported query takes a userId", () => {
     // Catches a query added later that reads a table without scoping it.
