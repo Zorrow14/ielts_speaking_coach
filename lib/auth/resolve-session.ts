@@ -97,6 +97,25 @@ export function routeRefusal(
   return null;
 }
 
+export type RequireUserOptions = {
+  /**
+   * Skip ONLY the maintenance refusal (USERS_ENABLED=0). Disabled, ended, no
+   * session and db_unavailable are refused exactly as before. Used by the data
+   * export alone, so people can take their data out while the app is paused.
+   */
+  allowMaintenance?: boolean;
+};
+
+/** routeRefusal with the option applied. The default is unchanged. */
+export function routeRefusalWith(
+  log: RequestLog,
+  session: ResolvedSession,
+  options: RequireUserOptions = {},
+  maintenance: boolean = maintenanceOn(),
+): Response | null {
+  return routeRefusal(log, session, options.allowMaintenance === true ? false : maintenance);
+}
+
 /**
  * What a PAGE does with a session: carry on, go somewhere, or fail because
  * the session could not be checked (which shows the usual error page).
