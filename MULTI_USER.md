@@ -1,6 +1,6 @@
 # Multi-user design
 
-**Status: design approved by the owner on 30 Nov 2026 (items A–F approved). Stage 2 (schema and identity) is built on branch `multi-user` and migration `0008_public_firedrake` is applied to the Neon `dev` branch only (`db:check` 9/9). It is awaiting the owner's approval. Production is untouched: it is still at 8/8 (`0000`–`0007`), and nothing has been merged or deployed.** Stage 3 onwards (`auth.ts`, routes, pages, sign-in decision, sign-up, settings, admin UI) is not built; where this file describes those, read "will". Two security reviews are incorporated:
+**Status: design approved by the owner on 30 Nov 2026 (items A–F approved). Stage 2 (schema and identity) is built on branch `multi-user` and migration `0008_public_firedrake` is applied to the Neon `dev` branch only (`db:check` 9/9). It is awaiting the owner's approval. Production is untouched: it is still at 8/8 (`0000`–`0007`), and nothing has been merged or deployed.** **Stage 3 (authentication) is built on `multi-user` and awaits the owner's approval; production is still untouched (8/8) and nothing is merged or deployed.** Stage 3 covers `auth.ts`, the sign-in decision, sessions, sign-up, verify and reset, the login and sign-up pages, and the email sender. Gate on 30 Nov 2026, run by the orchestrator: lint, typecheck and `npm run build` clean; 714/714 offline tests (`DATABASE_URL` empty); 791/791 against `dev` with 0 skipped; `db:check` on `dev` 9/9. A Stage 3 security review found no blockers and no highs, and its medium and low findings are fixed (commits `431d64a`, `ebc3847`, `8e25342`, `7a729e1`). Stages 4 onwards (limits wiring, settings, admin UI, export, privacy pages) are not built; where this file describes those, read "will". Two security reviews are incorporated:
 - revision 2 addressed the first review's 1 blocker and 3 high findings;
 - revision 3 addresses the second review's 1 blocker (a session revived through Auth.js's public update trigger) and its medium and low findings.
 
@@ -33,7 +33,7 @@ These are the places where the design does something other than what `MULTI_USER
 | 8 | How does the owner recover if the owner-link goes wrong? | By manual SQL. There is no emergency allowlist. The SQL goes in `DEPLOY.md` in Stage 6. |
 | 9 | Who edits the 17 route and page call sites? | auth-builder. |
 | 10 | How is the first-run notice remembered? | A `users.notice_seen_at` column. |
-| 11 | Which email provider? | Deferred to Stage 3. |
+| 11 | Which email provider? | **Decided in Stage 3: Gmail SMTP, through a small built-in sender on `node:tls` (`lib/auth/smtp.ts`), no library.** nodemailer was rejected because the versions compatible with Auth.js's peer range carry high-severity advisories. Enabled by `GMAIL_USER` and `GMAIL_APP_PASSWORD` (an app password, which needs 2-Step Verification); with either missing the sender refuses and email is "unavailable". Implicit TLS on port 465, AUTH PLAIN, one plain-text message to one recipient, certificate always verified. |
 
 ## 1. Identity
 
@@ -199,7 +199,7 @@ Rejected:
 - Tests use an in-memory fake.
 - Until you choose a provider, production gets a sender that refuses to send. Sign-up and reset still show "Check your inbox". The failure is logged as `email_unavailable`, with no address or token.
 - There is no "dev sender" that prints tokens.
-- **The provider comparison (Resend, Postmark, SMTP) is deferred to Stage 3, at the owner's request.** Nothing gets installed until you choose.
+- **Provider decided in Stage 3: Gmail SMTP through the built-in sender** (`lib/auth/smtp.ts`, `lib/auth/email.ts`). Nothing was installed. See decision 11. Without `GMAIL_USER` and `GMAIL_APP_PASSWORD` the refusing sender is used, as described above.
 
 Rejected:
 - **An unverified `users` row plus a verification token** (the brief's version). It allows the takeover described in approval item A.
@@ -605,19 +605,51 @@ messageFor(kind: "error" | "notice", code: string | undefined): string | null   
 
 **Nav** gets the props `signedIn` and `isAdmin`. It hides itself on public pages when the visitor is signed out. The Settings and Admin entries are added in the stages that build those pages, so there are no dead links.
 
+## 11b. Stage 3 as built: deviations from the text above
+
+Where the code differs from sections 3, 4 and 11a, the code is right and this list says how. All were made in the review-fix commits.
+
+- **Order on `/verify` and `/reset/confirm`** (`lib/auth/token-flows.ts`): per-IP token limit, then (sign-up only) the `SIGNUP_MODE` check, then token shape, then password rules and confirmation, then a **read-only peek** (`peekSignupToken`, `peekResetToken`), then hash, then consume. A dead or random token is refused before any password is hashed. Section 3's list hashed after consuming; the peek comes first now, and the consume still happens before the account is created.
+- **A password error redirects without the token.** The redirect is `/verify?error=password_rules` (or `password_mismatch`), with no `#t=`. `components/FragmentToken.tsx` reads the token once, removes it from the address bar and keeps it in memory, re-applying it to the hidden field on every commit and after a form reset, so a typo no longer needs the token sent back. Nothing is stored. This replaces sending the token back in the redirect, which would leave it in browser history.
+- **`/auth/end` takes its reason from the session state** (`ended` or `disabled`), never from a query value. `lib/auth/end-session.ts` holds the decision. With no session it goes to `/login`; `ok` and `db_unavailable` change nothing and go home.
+- **`requestEmailSignup` re-checks the invite** with `checkInviteById(inviteId)` (read-only, in `lib/db/invites.ts`), so a revoked, expired or used-up invite cannot keep sending sign-up emails for the life of the cookie. It runs before the response, so it is not an email oracle (`lib/auth/signup-step.ts`).
+- **Two extra message codes**, both in `lib/auth/messages.ts`: `unavailable` (our own fault: provider sign-in errors and non-Auth.js failures map to `?error=unavailable`; redirects are rethrown) and `email_invalid` (the sign-up address is not plausibly an email).
+- **The anchored proxy matcher**, exactly: `/((?!api/auth(?:/|$)|auth/end$|_next/static|_next/image|favicon\\.ico$).*)`. Look-alike paths therefore go through the proxy. A structure test compiles the regex and checks real paths.
+- **`APP_BASE_URL` must be https in production**, or no link is sent. It is the only source of the link base. Stored scrypt parameters are bounded when parsed (`logN <= 17`, `r <= 8`, `p <= 4`, with a capped `maxmem`).
+- **`USERS_ENABLED`** is already read, by `lib/auth/resolve-session.ts` (`maintenanceOn`): the value `0` means maintenance for non-admins; anything else means on. The session helpers refuse non-admins with code `maintenance`. Whether that happens before every cap and Gemini call is Stage 4's job to test.
+- **`ALLOWED_GITHUB_IDS` and `ALLOWED_EMAILS` are not read by any code** on this branch (`lib/allowlist.ts` is deleted; the only mention left is the client-component secret ban in `tests/structure/security.test.ts`). They were removed from `.env.example`.
+- **Interfaces that differ from section 11:**
+  - `tokens.ts` also exports `peekSignupToken(tokenHash): Promise<boolean>` and `peekResetToken(tokenHash): Promise<boolean>`. Neither modifies anything.
+  - `invites.ts` also exports `checkInviteById(inviteId): Promise<boolean>`, not admin-gated, returning false without a query for a malformed id.
+  - `lib/auth/` has more files than section 11 lists: pure rules with injected dependencies and a `-deps.ts` wiring file each (`authorize`, `token-flows`, `email-flows`, `signup-step`), plus `resolve-session.ts`, `session.ts`, `token-state.ts`, `end-session.ts`, `limits.ts`, `keys.ts`, `cookies.ts`, `smtp.ts`, `email.ts`, `auth-log.ts`, `public-paths.ts`, `login-errors.ts`, `forms.ts`, `invite-code.ts`, `secret-token.ts`, `signup-mode.ts`, `client-ip.ts`, `password.ts`, `messages.ts` and `page-state.ts`.
+- **Test replacements approved by the owner (section 10) are done:** `tests/unit/allowlist.test.ts` was replaced by `tests/unit/decide-sign-in.test.ts`, and the `auth.ts` decision test now reads "auth.ts routes the sign-in decision through lib/auth/decide-sign-in and returns its verdict".
+
+### Not yet verified (needs a live run)
+
+None of these is confirmed, because each needs a real browser, a real deployment or a real mailbox.
+
+- `/auth/end` really clears the session cookie in the response (check the `Set-Cookie` headers).
+- The invite and link cookies are really deleted from inside the `signIn` callback, and the deletion survives Auth.js's own response cookies (section 2, item 5).
+- `x-forwarded-for` is the client IP on Vercel (section 5).
+- How long scrypt at `N = 2^16, r = 8, p = 2` takes on Vercel, and that its memory fits the function.
+- `FragmentToken` keeping the token across a failed password submission in a real browser.
+- The first real Gmail send, including that the app password is accepted and the message arrives.
+- The auth pages have never been rendered at 360, 390, 768 and 1280px in either theme.
+- `__Host-` cookies do not work on `http://localhost` in Safari (they need `Secure`), so the invite flow cannot be tried there.
+
 ## 12. Env vars (names only; values are set by the owner)
 
 | Name | Stage | Notes |
 |---|---|---|
 | `SIGNUP_MODE` | 3 | `closed` (default) or `invite`. `open` behaves as `closed`. |
-| `USERS_ENABLED` | 4 | `0` puts the app in maintenance for non-admins. Unset or `1` means on. |
+| `USERS_ENABLED` | 3 (read by the session helpers) | `0` puts the app in maintenance for non-admins. Unset or any other value means on. |
 | `USER_DAILY_EVAL_CAP` | 4 | default 10 |
 | `GLOBAL_DAILY_EVAL_CAP` | 4 | default 60 |
 | `GLOBAL_DAILY_REQUEST_CAP` | 4 | default 150 |
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | 3 | Google OAuth client |
-| `APP_BASE_URL` | 3 | absolute base for links in emails |
-| email provider key(s) | 3 | named once you choose |
-| `ALLOWED_GITHUB_IDS`, `ALLOWED_EMAILS` | 3 | **retired**. Ignored once Stage 3 merges, then removed from Vercel and `.env.example`. |
+| `APP_BASE_URL` | 3 | absolute base for links in emails; must be https in production or no link is sent |
+| `GMAIL_USER`, `GMAIL_APP_PASSWORD` | 3 | Gmail SMTP through the built-in sender. The app password needs 2-Step Verification. Both must be set, or email is unavailable. |
+| `ALLOWED_GITHUB_IDS`, `ALLOWED_EMAILS` | 3 | **retired**. No code on `multi-user` reads them and they are removed from `.env.example`. `main` still reads them, so leave them set in Vercel until Stage 3 merges, then delete them. |
 
 ## 13. Ownership changes from `.claude/agents/`
 
