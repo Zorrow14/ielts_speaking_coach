@@ -403,7 +403,12 @@ describe("sidebar versus bottom bar thresholds", () => {
   // for instance a leftover 35rem height.
   const SIDEBAR = "(min-width: 48rem) and (min-height: 38rem) and (min-height: 608px)";
   const BOTTOM = "(max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px)";
-  const BANDS = [`${SIDEBAR} and (max-height: 48rem)`, `${SIDEBAR} and (max-height: 44rem)`];
+  // A tightening band fires when EITHER unit says the window is short, so it must be one
+  // rule with a rem clause and a px clause, each carrying the full SIDEBAR condition.
+  // A band with only one clause (or a clause missing part of SIDEBAR) matches nothing here.
+  const band = (rem: string, px: string) =>
+    `${SIDEBAR} and (max-height: ${rem}), ${SIDEBAR} and (max-height: ${px})`;
+  const BANDS = [band("48rem", "768px"), band("44rem", "704px")];
   const dir = join(ROOT, "app", "styles");
   const cssFiles = readdirSync(dir).filter((n) => n.endsWith(".css"));
   const queries: Array<{ file: string; q: string }> = [];
