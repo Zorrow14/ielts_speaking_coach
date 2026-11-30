@@ -178,7 +178,118 @@
     background: var(--color-surface-2);
   }
 
+  /* =====================================================================
+     Admin: invites and accounts. Stacked rows, so nothing scrolls sideways.
+     ===================================================================== */
+
+  .admin-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .admin-section > * {
+    margin: 0;
+  }
+
+  .invite-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+  }
+
+  .invite-form__fields {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-end;
+    gap: var(--space-3);
+  }
+
+  .invite-form__label {
+    flex-basis: 100%;
+  }
+
+  .invite-code {
+    flex-direction: column;
+  }
+
+  .invite-code__title,
+  .invite-code .muted {
+    margin: 0;
+  }
+
+  .invite-code__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-3);
+  }
+
+  .invite-code__value {
+    min-inline-size: 0;
+    padding: var(--space-2) var(--space-3);
+    border: var(--border-width) solid var(--color-border-strong);
+    border-radius: var(--radius-sm);
+    background: var(--color-surface);
+    font-family: var(--font-mono);
+    font-size: var(--text-md);
+    letter-spacing: 0.04em;
+    overflow-wrap: anywhere;
+    user-select: all;
+  }
+
+  .admin-list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+
+  .admin-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-4);
+    border-radius: var(--radius-md);
+    background: var(--color-surface-2);
+  }
+
+  .admin-row__main {
+    flex: 1 1 16rem;
+    min-inline-size: 0;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+
+  .admin-row__main p {
+    margin: 0;
+  }
+
+  .admin-row__title {
+    font-weight: var(--weight-semibold);
+    overflow-wrap: anywhere;
+  }
+
+  .admin-row__badges {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-2);
+  }
+
+  .admin-row__actions {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: flex-start;
+    gap: var(--space-2);
+  }
+
   @media (forced-colors: active) {
+    .admin-row,
+    .invite-code__value,
     .vocab-list li,
     .mistakes li {
       border: 1px solid CanvasText;
