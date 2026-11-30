@@ -16,16 +16,16 @@
  * So a double tap, or a retry after a timeout where the first call actually
  * succeeded, cannot create duplicate rows or double-count the daily cap.
  */
-import { auth } from "@/auth";
+import { requireUser } from "@/lib/auth/session";
 import { MAX_AUDIO_BYTES, MAX_RECORDING_MS, normaliseAudioMime } from "@/lib/audio";
 import {
   createSession,
   getAnswerByClientToken,
+  SessionNotOwnedError,
   isUniqueViolation,
   saveEvaluation,
   sessionBelongsToUser,
 } from "@/lib/db/queries";
-import { ensureUser } from "@/lib/db/users";
 import { DatabaseError, dbCall, databaseFailure } from "@/lib/db-guard";
 import { GeminiCallError, GeminiOutputError, evaluateAnswer } from "@/lib/gemini";
 import { RequestLog, errorResponse } from "@/lib/log";
@@ -55,7 +55,7 @@ export async function POST(request: Request) {
     return await handle(request, log);
   } catch (error) {
     /**
-     * Only reached by a failure BEFORE a session id exists: ensureUser, the
+     * Only reached by a failure BEFORE a session id exists: the user lookup, the
      * idempotency lookup, the ownership check, the session insert, or the
      * quota claim. Everything after that point is caught inside `handle`,
      * where the session id can travel back with the error.
@@ -67,20 +67,15 @@ export async function POST(request: Request) {
     if (dbFailed) return dbFailed;
     return errorResponse(log, 500, "Something went wrong. Try again.", {
       errorKind: "unexpected",
-      detail: error instanceof Error ? error.message : "unknown error",
+      detail: "unexpected failure",
     });
   }
 }
 
 async function handle(request: Request, log: RequestLog): Promise<Response> {
-  const session = await auth();
-  const email = session?.user?.email;
-  if (!email) {
-    return errorResponse(log, 401, "Not signed in.", { errorKind: "unauthenticated" });
-  }
-  const userId =
-    session.user.id ?? (await dbCall("ensureUser", () => ensureUser(email)));
-  log.setUser(userId);
+  const current = await requireUser(log);
+  if (!current.ok) return current.response;
+  const userId = current.user.id;
 
   let form: FormData;
   try {
@@ -296,6 +291,15 @@ async function handle(request: Request, log: RequestLog): Promise<Response> {
         retryOfAnswerId,
       });
     } catch (cause) {
+      // A session that is not this user's. The pre-check above makes this
+      // unreachable in normal use; if it happens (a forged id racing a
+      // delete), nothing was written and the answer is the same as for any
+      // id the user does not have: not found.
+      if (cause instanceof SessionNotOwnedError) {
+        return errorResponse(log, 404, "That practice session was not found.", {
+          errorKind: "not_found",
+        });
+      }
       // Two identical requests raced and the other one won. Return its result
       // rather than an error - the work was done, just not by us.
       if (clientToken && isUniqueViolation(cause)) {
@@ -356,7 +360,7 @@ async function handle(request: Request, log: RequestLog): Promise<Response> {
     if (error instanceof GeminiCallError) {
       return errorResponse(log, geminiStatus(error), geminiMessage(error), {
         errorKind: `gemini_${error.kind}`,
-        detail: error.message,
+        detail: `gemini ${error.kind}`,
         extra: { sessionId },
       });
     }
@@ -367,7 +371,7 @@ async function handle(request: Request, log: RequestLog): Promise<Response> {
       "Marking failed. Your answer was not saved - try again.",
       {
         errorKind: "unexpected",
-        detail: error instanceof Error ? error.message : "unknown error",
+        detail: "unexpected failure",
         extra: { sessionId },
       },
     );

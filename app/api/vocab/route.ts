@@ -4,31 +4,19 @@
  * No Gemini call here, so no daily cap - saving a phrase should never be
  * rationed. Every query filters by user_id.
  */
-import { auth } from "@/auth";
-import { ensureUser } from "@/lib/db/users";
+import { requireUser } from "@/lib/auth/session";
 import { dbCall, databaseFailure } from "@/lib/db-guard";
 import { addVocab, listVocab, vocabCounts } from "@/lib/db/vocab";
 import { RequestLog, errorResponse } from "@/lib/log";
 import { vocabCreateSchema, vocabSourceSchema } from "@/lib/schemas";
 
-async function currentUserId(): Promise<string | null> {
-  const session = await auth();
-  const email = session?.user?.email;
-  if (!email) return null;
-  return session.user.id ?? (await dbCall("ensureUser", () => ensureUser(email)));
-}
-
 export async function GET(request: Request) {
   const log = new RequestLog("/api/vocab", "GET");
 
   try {
-    const userId = await currentUserId();
-    if (!userId) {
-      return errorResponse(log, 401, "Not signed in.", {
-        errorKind: "unauthenticated",
-      });
-    }
-    log.setUser(userId);
+    const current = await requireUser(log);
+    if (!current.ok) return current.response;
+    const userId = current.user.id;
 
     const params = new URL(request.url).searchParams;
     const sourceRaw = params.get("source");
@@ -62,7 +50,7 @@ export async function GET(request: Request) {
       "Could not load your notebook. Try again in a moment.",
       {
         errorKind: "unexpected",
-        detail: error instanceof Error ? error.message : "unknown error",
+        detail: "unexpected failure",
       },
     );
   }
@@ -72,13 +60,9 @@ export async function POST(request: Request) {
   const log = new RequestLog("/api/vocab", "POST");
 
   try {
-    const userId = await currentUserId();
-    if (!userId) {
-      return errorResponse(log, 401, "Not signed in.", {
-        errorKind: "unauthenticated",
-      });
-    }
-    log.setUser(userId);
+    const current = await requireUser(log);
+    if (!current.ok) return current.response;
+    const userId = current.user.id;
 
     let body: unknown;
     try {
@@ -101,29 +85,20 @@ export async function POST(request: Request) {
     }
 
     /**
-     * Deliberately NOT wrapped in dbCall.
-     *
-     * A rejected insert here is usually the caller's fault - a
-     * source_answer_id pointing at somebody else's answer trips the foreign
-     * key - and that is a 400, not a 503. The outer catch still turns a
-     * genuine outage into a classified 503, because an unreachable database
-     * throws before the insert is ever attempted.
+     * addVocab enforces ownership in SQL: a source_answer_id that is not this
+     * user's answer is stored as null, never as a foreign key violation. So a
+     * failure here is a real database failure, and goes through dbCall to
+     * become a classified 503 rather than being mislabelled as the caller's
+     * fault.
      */
-    try {
-      const entry = await addVocab(userId, parsed.data);
-      return log.finish(Response.json({ entry }, { status: 201 }));
-    } catch (cause) {
-      return errorResponse(log, 400, "Could not save that phrase.", {
-        errorKind: "insert_rejected",
-        detail: cause instanceof Error ? cause.message : "unknown error",
-      });
-    }
+    const entry = await dbCall("addVocab", () => addVocab(userId, parsed.data));
+    return log.finish(Response.json({ entry }, { status: 201 }));
   } catch (error) {
     const dbFailed = databaseFailure(log, error);
     if (dbFailed) return dbFailed;
     return errorResponse(log, 500, "Could not save that phrase.", {
       errorKind: "unexpected",
-      detail: error instanceof Error ? error.message : "unknown error",
+      detail: "unexpected failure",
     });
   }
 }

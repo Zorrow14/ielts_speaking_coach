@@ -3,22 +3,12 @@
  * actually due for this user.
  */
 import Link from "next/link";
-import { auth } from "@/auth";
+import { requirePageUser } from "@/lib/auth/session";
 import VocabReview from "@/components/VocabReview";
-import { ensureUser } from "@/lib/db/users";
 import { dueForReview } from "@/lib/db/vocab";
 
 export default async function VocabReviewPage() {
-  const session = await auth();
-  const email = session?.user?.email;
-  if (!email) {
-    return (
-      <main className="shell">
-        <p className="alert">You need to sign in to review your notebook.</p>
-      </main>
-    );
-  }
-  const userId = session.user.id ?? (await ensureUser(email));
+  const userId = (await requirePageUser()).id;
 
   const queue = await dueForReview(userId);
 

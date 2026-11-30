@@ -1,7 +1,6 @@
 import Link from "next/link";
-import { auth } from "@/auth";
+import { requirePageUser } from "@/lib/auth/session";
 import { listSessions } from "@/lib/db/queries";
-import { ensureUser } from "@/lib/db/users";
 
 export const metadata = { title: "History | IELTS Speaking Coach" };
 
@@ -14,16 +13,7 @@ const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
 });
 
 export default async function HistoryPage() {
-  const session = await auth();
-  const email = session?.user?.email;
-  if (!email) {
-    return (
-      <main className="shell">
-        <p className="alert">You need to sign in to see your history.</p>
-      </main>
-    );
-  }
-  const userId = session.user.id ?? (await ensureUser(email));
+  const userId = (await requirePageUser()).id;
   const rows = await listSessions(userId);
 
   return (

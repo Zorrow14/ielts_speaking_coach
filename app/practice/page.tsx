@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { requirePageUser } from "@/lib/auth/session";
 
 export const metadata = { title: "Practise | IELTS Speaking Coach" };
 
@@ -23,7 +24,8 @@ const PARTS = [
   },
 ] as const;
 
-export default function PracticeIndex() {
+export default async function PracticeIndex() {
+  await requirePageUser();
   return (
     <main className="shell">
       <header className="shell__header">

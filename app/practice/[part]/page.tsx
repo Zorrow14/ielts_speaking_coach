@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import PracticeSession from "@/components/PracticeSession";
+import { requirePageUser } from "@/lib/auth/session";
 import { partSchema } from "@/lib/schemas";
 
 export default async function PracticePartPage({
@@ -8,6 +9,7 @@ export default async function PracticePartPage({
 }: {
   params: Promise<{ part: string }>;
 }) {
+  await requirePageUser();
   const { part } = await params;
   const parsed = partSchema.safeParse(Number(part));
   if (!parsed.success) notFound();

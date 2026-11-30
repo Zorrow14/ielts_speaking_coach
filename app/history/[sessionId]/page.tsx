@@ -1,9 +1,8 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
-import { auth } from "@/auth";
+import { requirePageUser } from "@/lib/auth/session";
 import ResultCard from "@/components/ResultCard";
 import { getSession } from "@/lib/db/queries";
-import { ensureUser } from "@/lib/db/users";
 
 const DATE_FORMAT = new Intl.DateTimeFormat("en-GB", {
   dateStyle: "medium",
@@ -16,16 +15,7 @@ export default async function SessionPage({
   params: Promise<{ sessionId: string }>;
 }) {
   const { sessionId } = await params;
-  const auth_ = await auth();
-  const email = auth_?.user?.email;
-  if (!email) {
-    return (
-      <main className="shell">
-        <p className="alert">You need to sign in to see this session.</p>
-      </main>
-    );
-  }
-  const userId = auth_.user.id ?? (await ensureUser(email));
+  const userId = (await requirePageUser()).id;
 
   // getSession filters by user_id, so another user's id simply looks missing.
   const data = await getSession(sessionId, userId);

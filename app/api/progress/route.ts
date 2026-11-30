@@ -9,8 +9,7 @@
  * and the activity view deliberately ignore it: practising Part 2 today is
  * still practising today.
  */
-import { auth } from "@/auth";
-import { ensureUser } from "@/lib/db/users";
+import { requireUser } from "@/lib/auth/session";
 import { dbCall, databaseFailure } from "@/lib/db-guard";
 import {
   activity,
@@ -33,16 +32,9 @@ export async function GET(request: Request) {
   const log = new RequestLog("/api/progress", "GET");
 
   try {
-    const session = await auth();
-    const email = session?.user?.email;
-    if (!email) {
-      return errorResponse(log, 401, "Not signed in.", {
-        errorKind: "unauthenticated",
-      });
-    }
-    const userId =
-      session.user.id ?? (await dbCall("ensureUser", () => ensureUser(email)));
-    log.setUser(userId);
+    const current = await requireUser(log);
+    if (!current.ok) return current.response;
+    const userId = current.user.id;
 
     const raw = new URL(request.url).searchParams.get("part");
     let part: 1 | 2 | 3 | undefined;
@@ -114,7 +106,7 @@ export async function GET(request: Request) {
       "Could not load your progress. Try again in a moment.",
       {
         errorKind: "unexpected",
-        detail: error instanceof Error ? error.message : "unknown error",
+        detail: "unexpected failure",
       },
     );
   }

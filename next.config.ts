@@ -82,6 +82,12 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/:path*", headers: SECURITY_HEADERS },
+      // The token pages carry a one-time link in the address fragment and the
+      // password forms; none of them may be stored by a browser or a proxy.
+      ...["/verify", "/reset", "/reset/confirm"].map((source) => ({
+        source,
+        headers: [{ key: "Cache-Control", value: "no-store, max-age=0" }],
+      })),
       {
         // Nothing under /api is cacheable: it is all per-user data.
         source: "/api/:path*",
