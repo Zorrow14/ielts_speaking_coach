@@ -50,8 +50,11 @@ export default function PrivacyPage() {
           </li>
           <li>Your vocabulary notebook.</li>
           <li>
-            A log of which features you used and when. The daily limits count
-            from it.
+            A log of which features you used and when. This is an audit record
+            only. The daily limits do not count from it: they use separate
+            per-user counters, plus shared counters. The shared and sign-in
+            counters hold only keyed hashes of your IP address and email, never
+            the raw values, and are pruned automatically.
           </li>
           <li>
             If you use a password, only a scrypt hash of it. The password itself
@@ -63,10 +66,18 @@ export default function PrivacyPage() {
       <section className="legal__section" aria-labelledby="audio">
         <h2 id="audio">Your audio</h2>
         <p>
-          <strong>Audio is never stored.</strong> Your recording is sent to
-          Google&apos;s Gemini API, which transcribes it and marks it. The app
-          then discards it. Google handles what it receives under Google&apos;s
-          own terms.
+          <strong>Audio is never stored</strong> by this app. Your recording is
+          sent to Google&apos;s Gemini API, which transcribes it and marks it.
+          The app then discards it. &quot;Never stored&quot; describes this app
+          only, not Google: Google receives your audio and the transcript, and
+          what it does with them is set by Google&apos;s terms, not by this app.
+        </p>
+        <p className="alert alert--soft" role="note">
+          [Owner: confirm which Gemini API plan this app uses, then state here
+          what Google&apos;s terms for that plan allow Google to do with the
+          audio and transcripts it receives — for example, on unpaid tiers
+          Google may use inputs to improve its products, and people may review
+          them. Do not invite anyone until this is filled in.]
         </p>
       </section>
 
@@ -88,6 +99,11 @@ export default function PrivacyPage() {
           The admin <strong>cannot see your answers, transcripts or
           feedback</strong> through the app. Invites can carry a label written
           by the admin, for example a name to remember who the invite was for.
+        </p>
+        <p>
+          The person who runs the app also operates the database, so they can
+          technically read everything stored in it. They do so only to run and
+          repair the service. (Draft statement: the owner to confirm.)
         </p>
       </section>
 
@@ -116,6 +132,11 @@ export default function PrivacyPage() {
             Short-lived invite and link cookies, used only while you sign up or
             link another sign-in method.
           </li>
+          <li>
+            Auth.js, the sign-in library, also sets short-lived security cookies
+            during sign-in: CSRF protection, the callback address, and OAuth
+            state and PKCE values. All are strictly necessary.
+          </li>
         </ul>
         <p>There are no analytics, advertising or tracking cookies.</p>
       </section>
@@ -135,10 +156,31 @@ export default function PrivacyPage() {
           In <Link href="/settings">Settings</Link>, choose{" "}
           <strong>Download all my data</strong> to get a JSON file of what is
           stored about you. Choose <strong>Delete account</strong> to remove your
-          account and everything in it. Deletion is immediate and permanent.
+          account and everything in it from the app&apos;s database. Deletion is
+          immediate and permanent, but some copies are outside the app&apos;s
+          control.
         </p>
+        <p>Not removed by deleting your account:</p>
+        <ul className="legal__list">
+          <li>
+            Copies of sign-up and password-reset emails (your address and the
+            link) stay in the sender&apos;s Gmail &quot;Sent&quot; folder.
+          </li>
+          <li>
+            The hosting platform, Vercel, keeps its own short-lived request logs,
+            including IP address and page path.
+          </li>
+          <li>
+            A pending sign-up link for an unverified email address may remain
+            for up to 24 hours after deletion, until it expires.
+          </li>
+          <li>
+            Google, for whatever it received when your audio was marked (see
+            above).
+          </li>
+        </ul>
         <p>
-          Deleted data may survive in database backups for a limited time. The
+          Deleted data may also survive in database backups for a limited time. The
           database provider&apos;s restore window is currently 6 hours. A
           snapshot backup the owner takes before maintenance may last longer.
         </p>
