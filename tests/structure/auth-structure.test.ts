@@ -36,8 +36,19 @@ const read = (f: string) => readFileSync(f, "utf8");
 
 /** Comments describe rules in prose; only code counts. */
 function stripComments(source: string): string {
-  return source.replace(/\/\*[\s\S]*?\*\//g, "").replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
+  return source
+    .replace(/\r\n?/g, "\n")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
 }
+
+describe("stripComments", () => {
+  it("handles CRLF and indented comments", () => {
+    const out = stripComments("  // a(\r\n  /* b(\r\n c( */\r\n  real();\r\n");
+    assert.ok(!/[abc]\(/.test(out));
+    assert.ok(out.includes("real()"));
+  });
+});
 
 /** The text between the parenthesis opened at `open` and its match. */
 function balanced(source: string, open: number): string {
@@ -309,10 +320,33 @@ describe("the public path list is exactly the approved one", () => {
 
   it("proxy.ts excludes only Auth.js, /auth/end and static files", () => {
     const proxy = stripComments(read(join(ROOT, "proxy.ts")));
-    assert.match(
-      proxy,
-      /"\/\(\(\?!api\/auth\|auth\/end\|_next\/static\|_next\/image\|favicon\.ico\)\.\*\)"/,
-    );
+    const EXPECTED =
+      "/((?!api/auth(?:/|$)|auth/end$|_next/static|_next/image|favicon\\.ico$).*)";
+    const literal = proxy.match(/matcher:\s*\[\s*("(?:[^"\\]|\\.)*")\s*,?\s*\]/)?.[1];
+    assert.ok(literal, "could not find a single matcher string in proxy.ts");
+    // JSON.parse reads the TS string literal the way the compiler would.
+    const runtime = JSON.parse(literal) as string;
+    assert.equal(runtime, EXPECTED);
+
+    // Next anchors the matcher, so compile it the same way.
+    const re = new RegExp(`^${runtime}$`);
+    const skipsProxy = (p: string) => !re.test(p);
+    for (const p of ["/api/auth", "/api/auth/session", "/auth/end", "/favicon.ico", "/_next/static/x"]) {
+      assert.ok(skipsProxy(p), `${p} should skip the proxy`);
+    }
+    for (const p of [
+      "/api/authx",
+      "/api/auth-evil",
+      "/auth/endx",
+      "/auth/end/",
+      "/auth/end/x",
+      "/favicon.icox",
+      "/",
+      "/history",
+      "/admin",
+    ]) {
+      assert.ok(!skipsProxy(p), `${p} should go through the proxy`);
+    }
   });
 });
 

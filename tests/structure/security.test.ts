@@ -17,6 +17,27 @@ import { describe, it } from "node:test";
 
 const ROOT = process.cwd();
 
+/**
+ * Source with comments removed. Handles CRLF files (a trailing \r would stop
+ * `.` reaching the end of the line) and indented // and block comments.
+ */
+function stripCode(source: string): string {
+  return source
+    .replace(/\r\n?/g, "\n")
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/(^|[^:"'`\\])\/\/[^\n]*/g, "$1");
+}
+
+describe("stripCode", () => {
+  it("removes indented line and block comments in CRLF text, keeps code", () => {
+    const sample =
+      "  // signOut() in prose\r\n  /* signOut(\r\n   signOut() */\r\n  await signOut({ redirect: false }); // trailing signOut()\r\n";
+    const out = stripCode(sample);
+    assert.equal([...out.matchAll(/\bsignOut\(/g)].length, 1);
+    assert.ok(out.includes("redirect: false"));
+  });
+});
+
 function walk(dir: string, out: string[] = []): string[] {
   for (const entry of readdirSync(dir)) {
     const full = join(dir, entry);
@@ -75,11 +96,7 @@ describe("every API route is authenticated", () => {
 
       if (rel === END_ROUTE) {
         // Comments describe signOut() in prose; only code counts.
-        const code = source
-          .replace(/\/\*[\s\S]*?\*\//g, "")
-          .split("\n")
-          .map((l) => l.replace(/^\s*\/\/.*$/, ""))
-          .join("\n");
+        const code = stripCode(source);
         assert.ok(
           !/\buserId\b/.test(source),
           `${rel} is public but mentions userId`,
