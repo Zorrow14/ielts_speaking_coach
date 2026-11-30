@@ -8,9 +8,8 @@
  *
  * Counted against the daily cap like the other Gemini-backed routes.
  */
-import { auth } from "@/auth";
+import { requireUser } from "@/lib/auth/session";
 import { getAnswerForUser } from "@/lib/db/queries";
-import { ensureUser } from "@/lib/db/users";
 import { dbCall, databaseFailure } from "@/lib/db-guard";
 import {
   generateModelAnswer,
@@ -29,16 +28,9 @@ export async function POST(request: Request) {
   // One try around the whole handler: a database failure anywhere in it must
   // become a classified 503, not a bare 500. See lib/db-guard.ts.
   try {
-    const session = await auth();
-    const email = session?.user?.email;
-    if (!email) {
-      return errorResponse(log, 401, "Not signed in.", {
-        errorKind: "unauthenticated",
-      });
-    }
-    const userId =
-      session.user.id ?? (await dbCall("ensureUser", () => ensureUser(email)));
-    log.setUser(userId);
+    const current = await requireUser(log);
+    if (!current.ok) return current.response;
+    const userId = current.user.id;
 
     let body: unknown;
     try {
@@ -112,7 +104,7 @@ export async function POST(request: Request) {
         error.kind === "quota"
           ? "The AI service has hit its own rate limit. Wait a minute and try again."
           : "Could not reach the example generator. Try again in a moment.",
-        { errorKind: `gemini_${error.kind}`, detail: error.message },
+        { errorKind: `gemini_${error.kind}`, detail: `gemini ${error.kind}` },
       );
     }
     return errorResponse(
@@ -121,7 +113,7 @@ export async function POST(request: Request) {
       "Could not reach the example generator. Try again in a moment.",
       {
         errorKind: "unexpected",
-        detail: error instanceof Error ? error.message : "unknown error",
+        detail: "unexpected failure",
       },
     );
   }

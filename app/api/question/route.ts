@@ -1,7 +1,6 @@
-import { auth } from "@/auth";
+import { requireUser } from "@/lib/auth/session";
 import { generateQuestion, GeminiCallError, GeminiOutputError } from "@/lib/gemini";
 import { recentTopics } from "@/lib/db/queries";
-import { ensureUser } from "@/lib/db/users";
 import { dbCall, databaseFailure } from "@/lib/db-guard";
 import { RequestLog, errorResponse } from "@/lib/log";
 import { consumeDailyAllowance } from "@/lib/rate-limit";
@@ -14,19 +13,12 @@ export async function POST(request: Request) {
   const log = new RequestLog("/api/question", "POST");
 
   // Everything is inside one try. Database calls that used to sit above it -
-  // ensureUser and the quota claim - escaped the handler when they threw and
+  // the user lookup and the quota claim - escaped the handler when they threw and
   // became bare 500s with no log line. See lib/db-guard.ts.
   try {
-    const session = await auth();
-    const email = session?.user?.email;
-    if (!email) {
-      return errorResponse(log, 401, "Not signed in.", {
-        errorKind: "unauthenticated",
-      });
-    }
-    const userId =
-      session.user.id ?? (await dbCall("ensureUser", () => ensureUser(email)));
-    log.setUser(userId);
+    const current = await requireUser(log);
+    if (!current.ok) return current.response;
+    const userId = current.user.id;
 
     let body: unknown;
     try {
@@ -101,7 +93,7 @@ export async function POST(request: Request) {
           : error.kind === "timeout"
             ? "The question took too long to arrive. Try again."
             : "Could not reach the question generator. Try again in a moment.",
-        { errorKind: `gemini_${error.kind}`, detail: error.message },
+        { errorKind: `gemini_${error.kind}`, detail: `gemini ${error.kind}` },
       );
     }
     return errorResponse(
@@ -110,7 +102,7 @@ export async function POST(request: Request) {
       "Could not reach the question generator. Try again in a moment.",
       {
         errorKind: "unexpected",
-        detail: error instanceof Error ? error.message : "unknown error",
+        detail: "unexpected failure",
       },
     );
   }

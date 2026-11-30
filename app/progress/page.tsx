@@ -7,9 +7,8 @@
  * JavaScript and makes each view a shareable URL.
  */
 import Link from "next/link";
-import { auth } from "@/auth";
+import { requirePageUser } from "@/lib/auth/session";
 import ProgressCharts from "@/components/ProgressCharts";
-import { ensureUser } from "@/lib/db/users";
 import {
   activity,
   baseline,
@@ -48,16 +47,7 @@ export default async function ProgressPage({
   searchParams: Promise<{ part?: string }>;
 }) {
   const { part: partRaw } = await searchParams;
-  const session = await auth();
-  const email = session?.user?.email;
-  if (!email) {
-    return (
-      <main className="shell">
-        <p className="alert">You need to sign in to see your progress.</p>
-      </main>
-    );
-  }
-  const userId = session.user.id ?? (await ensureUser(email));
+  const userId = (await requirePageUser()).id;
 
   const parsed = partRaw ? partSchema.safeParse(Number(partRaw)) : null;
   const part: Part | undefined = parsed?.success ? parsed.data : undefined;

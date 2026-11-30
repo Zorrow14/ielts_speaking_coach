@@ -5,8 +5,7 @@
  * returns 404 rather than touching the row. That is the authorisation check -
  * there is no separate "do I own this" query to forget.
  */
-import { auth } from "@/auth";
-import { ensureUser } from "@/lib/db/users";
+import { requireUser } from "@/lib/auth/session";
 import { dbCall, databaseFailure } from "@/lib/db-guard";
 import { deleteVocab, updateVocab } from "@/lib/db/vocab";
 import { RequestLog, errorResponse } from "@/lib/log";
@@ -16,13 +15,6 @@ const UUID =
   /^[0-9a-f]{8}-[0-9a-f]{4}-[1-5][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 
 
-async function currentUserId(): Promise<string | null> {
-  const session = await auth();
-  const email = session?.user?.email;
-  if (!email) return null;
-  return session.user.id ?? (await dbCall("ensureUser", () => ensureUser(email)));
-}
-
 export async function PATCH(
   request: Request,
   { params }: { params: Promise<{ id: string }> },
@@ -30,13 +22,9 @@ export async function PATCH(
   const log = new RequestLog("/api/vocab/[id]", "PATCH");
 
   try {
-    const userId = await currentUserId();
-    if (!userId) {
-      return errorResponse(log, 401, "Not signed in.", {
-        errorKind: "unauthenticated",
-      });
-    }
-    log.setUser(userId);
+    const current = await requireUser(log);
+    if (!current.ok) return current.response;
+    const userId = current.user.id;
     const { id } = await params;
     if (!UUID.test(id)) {
       return errorResponse(log, 404, "That entry was not found.", {
@@ -77,7 +65,7 @@ export async function PATCH(
     if (dbFailed) return dbFailed;
     return errorResponse(log, 500, "Could not update that entry.", {
       errorKind: "unexpected",
-      detail: error instanceof Error ? error.message : "unknown error",
+      detail: "unexpected failure",
     });
   }
 }
@@ -89,13 +77,9 @@ export async function DELETE(
   const log = new RequestLog("/api/vocab/[id]", "DELETE");
 
   try {
-    const userId = await currentUserId();
-    if (!userId) {
-      return errorResponse(log, 401, "Not signed in.", {
-        errorKind: "unauthenticated",
-      });
-    }
-    log.setUser(userId);
+    const current = await requireUser(log);
+    if (!current.ok) return current.response;
+    const userId = current.user.id;
     const { id } = await params;
     if (!UUID.test(id)) {
       return errorResponse(log, 404, "That entry was not found.", {
@@ -116,7 +100,7 @@ export async function DELETE(
     if (dbFailed) return dbFailed;
     return errorResponse(log, 500, "Could not delete that entry.", {
       errorKind: "unexpected",
-      detail: error instanceof Error ? error.message : "unknown error",
+      detail: "unexpected failure",
     });
   }
 }

@@ -1,9 +1,8 @@
 import Link from "next/link";
-import { auth } from "@/auth";
+import { SessionUnavailableError, requirePageUser } from "@/lib/auth/session";
 import Icon from "@/components/Icon";
 import { activity, currentStreak, fixTheseFirst } from "@/lib/db/progress";
 import type { RepeatedPair } from "@/lib/db/progress";
-import { ensureUser } from "@/lib/db/users";
 import { signOutAction } from "./actions";
 import { APP_TIME_ZONE } from "@/lib/time";
 
@@ -28,12 +27,8 @@ type Summary = {
   focus: RepeatedPair | null;
 };
 
-async function loadSummary(
-  userId: string | undefined,
-  email: string | undefined,
-): Promise<Summary | null> {
+async function loadSummary(id: string | undefined): Promise<Summary | null> {
   try {
-    const id = userId ?? (email ? await ensureUser(email) : undefined);
     if (!id) return null;
     const [streak, today, focus] = await Promise.all([
       currentStreak(id),
@@ -107,11 +102,19 @@ const PARTS = [
 ] as const;
 
 export default async function Home() {
-  const session = await auth();
-  const summary = await loadSummary(
-    session?.user?.id ?? undefined,
-    session?.user?.email ?? undefined,
-  );
+  // requirePageUser redirects an ended or disabled session and throws when the
+  // session cannot be checked. Home alone catches that last case, so the way
+  // into practice still renders without the numbers during a database outage.
+  let userId: string | undefined;
+  let email: string | undefined;
+  try {
+    const user = await requirePageUser();
+    userId = user.id;
+    email = user.email;
+  } catch (error) {
+    if (!(error instanceof SessionUnavailableError)) throw error;
+  }
+  const summary = await loadSummary(userId);
   const now = new Date();
   const practisedToday = (summary?.answersToday ?? 0) > 0;
 
@@ -207,7 +210,7 @@ export default async function Home() {
         </p>
         <form action={signOutAction} className="home__signout">
           <span className="muted">
-            Signed in as {session?.user?.email ?? "unknown"}
+            Signed in as {email ?? "unknown"}
           </span>
           <button type="submit" className="button button--ghost button--tiny">
             Sign out

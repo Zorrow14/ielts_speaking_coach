@@ -6,6 +6,11 @@ import { authConfig } from "./auth.config";
 export default NextAuth(authConfig).auth;
 
 export const config = {
-  // Everything except Auth.js's own endpoints, Next internals and static files.
-  matcher: ["/((?!api/auth|_next/static|_next/image|favicon.ico).*)"],
+  // Everything except Auth.js's own endpoints, /auth/end, Next internals and
+  // static files. /auth/end is excluded on purpose: it clears the session
+  // cookie, and the proxy must not add a refreshed one to the same response
+  // (MULTI_USER.md section 4).
+  matcher: [
+    "/((?!api/auth|auth/end|_next/static|_next/image|favicon.ico).*)",
+  ],
 };

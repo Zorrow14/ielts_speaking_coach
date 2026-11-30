@@ -5,9 +5,8 @@
  * so this is pure reading. The answer id may be either attempt - the query
  * resolves the original first, so the result is the same from either side.
  */
-import { auth } from "@/auth";
+import { requireUser } from "@/lib/auth/session";
 import { getRetryComparison } from "@/lib/db/queries";
-import { ensureUser } from "@/lib/db/users";
 import { dbCall, databaseFailure } from "@/lib/db-guard";
 import { RequestLog, errorResponse } from "@/lib/log";
 
@@ -22,16 +21,9 @@ export async function GET(
   const log = new RequestLog("/api/compare/[answerId]", "GET");
 
   try {
-    const session = await auth();
-    const email = session?.user?.email;
-    if (!email) {
-      return errorResponse(log, 401, "Not signed in.", {
-        errorKind: "unauthenticated",
-      });
-    }
-    const userId =
-      session.user.id ?? (await dbCall("ensureUser", () => ensureUser(email)));
-    log.setUser(userId);
+    const current = await requireUser(log);
+    if (!current.ok) return current.response;
+    const userId = current.user.id;
 
     const { answerId } = await params;
     if (!UUID.test(answerId)) {
@@ -60,7 +52,7 @@ export async function GET(
     if (dbFailed) return dbFailed;
     return errorResponse(log, 500, "Could not load the comparison.", {
       errorKind: "unexpected",
-      detail: error instanceof Error ? error.message : "unknown error",
+      detail: "unexpected failure",
     });
   }
 }

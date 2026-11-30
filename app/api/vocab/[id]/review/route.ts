@@ -4,8 +4,7 @@
  * The schedule itself lives in lib/db/vocab.ts; this route only validates the
  * verdict and enforces ownership through the WHERE clause.
  */
-import { auth } from "@/auth";
-import { ensureUser } from "@/lib/db/users";
+import { requireUser } from "@/lib/auth/session";
 import { dbCall, databaseFailure } from "@/lib/db-guard";
 import { recordReview } from "@/lib/db/vocab";
 import { RequestLog, errorResponse } from "@/lib/log";
@@ -22,16 +21,9 @@ export async function POST(
   const log = new RequestLog("/api/vocab/[id]/review", "POST");
 
   try {
-    const session = await auth();
-    const email = session?.user?.email;
-    if (!email) {
-      return errorResponse(log, 401, "Not signed in.", {
-        errorKind: "unauthenticated",
-      });
-    }
-    const userId =
-      session.user.id ?? (await dbCall("ensureUser", () => ensureUser(email)));
-    log.setUser(userId);
+    const current = await requireUser(log);
+    if (!current.ok) return current.response;
+    const userId = current.user.id;
     const { id } = await params;
     if (!UUID.test(id)) {
       return errorResponse(log, 404, "That entry was not found.", {
@@ -72,7 +64,7 @@ export async function POST(
     if (dbFailed) return dbFailed;
     return errorResponse(log, 500, "Could not record that review.", {
       errorKind: "unexpected",
-      detail: error instanceof Error ? error.message : "unknown error",
+      detail: "unexpected failure",
     });
   }
 }

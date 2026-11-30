@@ -97,9 +97,9 @@ export async function GET() {
         },
       }),
     );
-  } catch (error) {
-    // The message is logged server-side only; the body says nothing useful
-    // to someone probing the endpoint.
+  } catch {
+    // The driver's message is never logged (it can carry query parameters);
+    // the body says nothing useful to someone probing the endpoint.
     return log.finish(
       Response.json(
         { status: "degraded", database: "unreachable" },
@@ -107,7 +107,7 @@ export async function GET() {
       ),
       {
         errorKind: "database_unreachable",
-        detail: error instanceof Error ? error.message : "unknown",
+        detail: "health query failed",
       },
     );
   }
