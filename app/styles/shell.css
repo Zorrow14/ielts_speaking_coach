@@ -1,20 +1,34 @@
 /*
  * App shell: the frame every signed-in page sits in.
  *
- *   sidebar      at least 48rem wide AND 35rem (560px) tall
+ *   sidebar      at least 48rem wide AND 38rem (608px) tall
  *   bottom bar   everything else, phones held sideways included
  *
  * The height condition exists because the sidebar never scrolls. A phone in
  * landscape (about 844 x 390) is wide enough for a sidebar but far too short,
  * and would clip the theme switch and sign-out; it gets the bottom bar,
- * which suits a touch screen anyway. 560px is the shortest window measured
- * to fit the compact sidebar with sign-out fully visible.
+ * which suits a touch screen anyway.
+ *
+ * 38rem is ARITHMETIC from the CSS values, not a measurement in a browser.
+ * Worst case is an admin (9 links) at the tightest band, labels hidden:
+ *   sidebar padding        8 + 8               = 16
+ *   brand (27.9 + 4 + 4)                       = 35.9
+ *   Home, Practise: 2 x 44 + 2 gap             = 90
+ *   Review list: 6 x 44 + 5 x 2 gap            = 274
+ *   footer: border 1 + padding 8 + Settings 44 + gap 4
+ *           + theme switch stacked 48.4 + gap 4 + sign-out 44 = 153.4
+ *   gaps between the four sidebar children: 3 x 4 = 12
+ *   total                                      = 581.3px
+ * Plus a 24px safety margin = 605.3px = 37.83rem, rounded up to 38rem (608px).
+ * Heights between 38rem and 44rem use that tight band; 44 to 48rem use the
+ * compact band (needs 667.9px); above 48rem (768px) the full spacing (731.9px)
+ * fits. Re-do the sum if a link, the theme switch or a spacing token changes.
  *
  * Every media query that chooses between the two layouts uses exactly
- *   sidebar:     (min-width: 48rem) and (min-height: 35rem)
- *   bottom bar:  (max-width: 47.99rem), (max-height: 34.99rem)
- * including the ones in components.css (.dialog--sheet) and pages.css
- * (.recorder). Change them together.
+ *   sidebar:     (min-width: 48rem) and (min-height: 38rem)
+ *   bottom bar:  (max-width: 47.99rem), (max-height: 37.99rem)
+ * including the ones in components.css (.dialog--sheet) and practice.css
+ * (the recorder dock). Change them together.
  *
  * Both navs are rendered by components/Nav.tsx; CSS shows exactly one, so the
  * hidden one is display:none and therefore absent from the accessibility tree
@@ -34,7 +48,7 @@
     padding-bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
   }
 
-  @media (min-width: 48rem) and (min-height: 35rem) {
+  @media (min-width: 48rem) and (min-height: 38rem) {
     .app:has(> .nav) {
       display: grid;
       grid-template-columns: var(--sidebar-width) minmax(0, 1fr);
@@ -153,7 +167,7 @@
     background: var(--color-accent);
   }
 
-  @media (min-width: 48rem) and (min-height: 35rem) {
+  @media (min-width: 48rem) and (min-height: 38rem) {
     /*
      * Pinned to the viewport while the page scrolls beside it.
      *
@@ -321,7 +335,7 @@
   /* Placed after the base nav rules on purpose: at equal specificity the
      later rule wins, so these must come last to tighten anything. */
   /* Short windows, e.g. a laptop with the browser's toolbars showing. */
-  @media (min-width: 48rem) and (min-height: 35rem) and (max-height: 46rem) {
+  @media (min-width: 48rem) and (min-height: 38rem) and (max-height: 48rem) {
     .nav__sidebar {
       gap: var(--space-3);
       padding-block: var(--space-4);
@@ -339,7 +353,7 @@
 
   /* Very short: drop the section label, which is the one purely
      decorative row, rather than clip a real destination. */
-  @media (min-width: 48rem) and (min-height: 35rem) and (max-height: 38rem) {
+  @media (min-width: 48rem) and (min-height: 38rem) and (max-height: 44rem) {
     .nav__group-label {
       display: none;
     }

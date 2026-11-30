@@ -862,7 +862,7 @@
   }
 
   /* On a phone, a dialog becomes a sheet attached to the bottom edge. */
-  @media (max-width: 47.99rem), (max-height: 34.99rem) {
+  @media (max-width: 47.99rem), (max-height: 37.99rem) {
     .dialog--sheet {
       margin: auto 0 0;
       width: 100%;
