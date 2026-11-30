@@ -46,7 +46,7 @@ Lint, typecheck, build and tests all pass. What has been checked against live se
 
 **Database password rotated (29 Nov 2026).** The `neondb_owner` password had been exposed in a chat transcript more than once. It was reset, `DATABASE_URL` in Vercel (Production) was updated, and production was redeployed as `dpl_85iqrRmvjEs8YZpB3UroA7oboGyZ`, after the edit. Health is 200 with the database reachable, and `.env.local` connects to `dev` (`db:check` in sync). **Never paste a connection string into a chat, an issue or a `Read-Host` label.** Use the masked prompt in `DEPLOY.md` section 4.
 
-**Multi-user work is in progress on branch `multi-user`, per `MULTI_USER.md`** (design approved 30 Nov 2026). **Stage 2 (schema and identity) is built on `multi-user`, awaiting the owner's approval. Migration `0008_public_firedrake` is applied to the Neon `dev` branch only (`db:check` 9/9); production is still 8/8 and nothing is merged or deployed.** On that branch the gate gave lint and typecheck clean, 446 pass offline, and 515 pass / 0 fail / 0 skipped against `dev`. `auth.ts`, routes and pages are unchanged, and `ensureUser` is still how sign-in maps to a `users` row until Stage 3. `scripts/link-owner-account.mts` exists; only dry runs, against `dev`, have been made.
+**Multi-user work is in progress on branch `multi-user`, per `MULTI_USER.md`** (design approved 30 Nov 2026). **Stage 3 (authentication) is built on `multi-user`, awaiting the owner's approval. Production is untouched (still 8/8, `0000`–`0007`) and nothing is merged or deployed.** Stage 2 (schema and identity, migration `0008_public_firedrake`) is applied to the Neon `dev` branch only (`db:check` 9/9). Gate on that branch, run by the orchestrator on 30 Nov 2026: lint, typecheck and `npm run build` clean; **714 offline tests** (`DATABASE_URL` empty) and **791 against `dev`** (0 skipped). A Stage 3 security review found no blockers and no highs; its mediums and lows are fixed. Stage 3 replaced the single-user allowlist with sign-in by Google, GitHub or email and password, invite-only sign-up, and session states, and it routes every route and page through `lib/auth/`. It has not been run live: the list of unverified items is in `MULTI_USER.md` section 11b. Settings, admin, export and the privacy pages (Stages 4 onwards) are not built. `scripts/link-owner-account.mts` exists; only dry runs, against `dev`, have been made.
 
 `IELTS_Speaking_Coach_Project_Plan.md` (plan date 26 Nov 2026) is the authoritative spec. Read it before making architectural choices; update it when a decision in it changes, and keep this file in sync with what actually exists.
 
@@ -97,8 +97,13 @@ See `.env.example` for the full list with comments. Phase 1 needs:
 - `DATABASE_URL` — Neon pooled connection string. Use a Neon **branch**, not the production branch, for local work and migrations.
 - `AUTH_SECRET` — generate with `npx auth secret`.
 - `AUTH_GITHUB_ID` / `AUTH_GITHUB_SECRET` — from a GitHub OAuth app. GitHub was chosen as the provider in phase 1.
-- `ALLOWED_GITHUB_IDS` — comma-separated GitHub **numeric** account ids. This is the single-user lock. When it is set it is the only check and email is ignored. Decided in `lib/allowlist.ts`.
-- `ALLOWED_EMAILS` — **deprecated** fallback, consulted only while `ALLOWED_GITHUB_IDS` is empty, with a warning in the log. Deprecated because Auth.js's GitHub provider falls back to the primary address from `/user/emails` without checking `verified`. Both empty means nobody can sign in: it **fails closed**. Lockout recovery and rollout order are in `DEPLOY.md` section 3a.
+- `ALLOWED_GITHUB_IDS` — **retired on the `multi-user` branch**: no code there reads it and it is gone from `.env.example`. **`main` and production still read it**, so leave it set in Vercel until Stage 3 is merged. On `main` it is the comma-separated GitHub numeric account ids that form the single-user lock.
+- `ALLOWED_EMAILS` — **retired on the `multi-user` branch**, same as above; `main` still uses it as the deprecated fallback while `ALLOWED_GITHUB_IDS` is empty.
+- `AUTH_GOOGLE_ID` / `AUTH_GOOGLE_SECRET` — Google OAuth client (multi-user branch). Auth.js reads them itself.
+- `SIGNUP_MODE` — `closed` by default; `invite` lets someone with a valid invite code create an account; anything else, `open` included, is closed. Existing accounts always sign in.
+- `USERS_ENABLED` — `0` puts the app in maintenance for non-admins (read by `lib/auth/resolve-session.ts`); anything else, or unset, is on.
+- `APP_BASE_URL` — absolute base for links in sign-up and reset emails. It must be https in production, or no link is sent.
+- `GMAIL_USER` / `GMAIL_APP_PASSWORD` — Gmail SMTP through the built-in sender. The app password needs 2-Step Verification. Both must be set, or email is unavailable (sign-up and reset still answer "Check your inbox", nothing is sent, the failure is logged).
 - `GEMINI_API_KEY` — server only.
 - `SKIP_DB_CHECK` — **emergency only**. `1` bypasses the predeploy schema gate with a loud banner. Set it, redeploy, delete it. `DEPLOY.md` section 4 says when it is justified (almost never).
 - `VERCEL_ENV` — set by Vercel, not by us. The gate runs only when it is `production`.
@@ -160,9 +165,10 @@ The plan sequences work as: setup → core record/evaluate loop → feedback qua
 ## Where the code lives
 
 - `auth.config.ts` — edge-safe Auth.js config (providers, `/login` page, the `authorized` gate). No database imports; `proxy.ts` uses this.
-- `auth.ts` — full Auth.js config: the `signIn` callback, which returns `decideSignIn()` from `lib/allowlist.ts`, and the `jwt`/`session` callbacks that mirror the account into `users` and carry its id. It never logs the profile or an email.
-- `lib/allowlist.ts` — the sign-in decision, pure: GitHub id first, then the deprecated email list, else deny.
-- `proxy.ts` — route protection (Next 16's rename of `middleware.ts`). Everything is private except `/login` and `/api/auth/*`.
+- `auth.ts` — full Auth.js config (Google, GitHub, Credentials, JWT sessions): the `signIn` callback returns the verdict of `decideSignIn()` from `lib/auth/decide-sign-in.ts`, and the `jwt`/`session` callbacks recompute the session state from the database on every call. A custom Auth.js logger keeps driver text out of the logs. It never logs the profile or an email.
+- `lib/auth/` — everything auth. The pure sign-in decision (fails closed); the session states (`ok`, `ended`, `disabled`, `db_unavailable`) and `session.ts`, **the only caller of `auth()`** (routes, pages and actions go through its `requireUser`/`requirePageUser`/`getViewer`); `password.ts` (scrypt, no dependency); sealed `invite` and `link` cookies; `limits.ts` (keyed-hash rate limits over `limit_buckets`); the email flows and token flows, each with injected dependencies so their order is unit tested; and `smtp.ts`/`email.ts`, a small built-in Gmail SMTP sender on `node:tls` (no library). `MULTI_USER.md` section 11b lists what differs from the design.
+- Auth pages and actions: `app/login`, `app/signup`, `app/verify`, `app/reset` and `app/reset/confirm` (each `actions.ts` holds the server actions), the `/auth/end` route handler, and `components/FragmentToken.tsx`, which moves a `#t=` token out of the address bar into memory. Settings and admin pages do not exist yet.
+- `proxy.ts` — route protection (Next 16's rename of `middleware.ts`). Everything is private except the public list in `lib/auth/public-paths.ts` (`/login`, `/signup`, `/verify`, `/reset`, `/reset/confirm`, `/auth/end`, `/privacy`, `/terms`, `/api/auth/*`, `/api/health`). The matcher is anchored and excludes `/auth/end`.
 - `lib/db/index.ts` — `getDb()`, a lazily created Drizzle client over Neon HTTP. Lazy so `next build` works without `DATABASE_URL`.
 - `lib/db/schema.ts` — the six tables. `lib/db/users.ts` — `ensureUser()`, the Auth.js-to-Postgres bridge.
 - `lib/schemas.ts` — zod schemas plus the plainer JSON Schemas sent to Gemini. The two are deliberately different: Gemini ignores constraints like `minLength`, so zod is the real gate. It is also where the evidence rule is enforced: a criterion band with no quote behind it is rejected.
@@ -321,7 +327,8 @@ Known limitations, recorded rather than hidden:
 - A failed API call now shows a copyable 8-character reference under the message (since `ee3f59d`). It has not yet been seen on a real error in production, and finding a log line by that prefix in Vercel's search is untested.
 - The segmented control (the theme switch and the part/source filters) has 36px options. That is below the project's 44px tap rule, though it meets WCAG 2.2 AA's 24px. The fix is `.segmented__option span { min-height: var(--tap-min) }`; it has not been made, because it changes the control's height and needs a look at the narrow sidebar.
 - `retrySeries` in `lib/db/progress.ts` does not return `overallCore`. Nothing renders it today, only `GET /api/progress`; add it before charting retries.
-- `app/login/page.tsx` still has a comment saying `ALLOWED_EMAILS` decides who gets in. It is a comment only; it was left alone because round 2 did not touch page files.
+- Page data queries are not wrapped in `dbCall`, so a database error in a page can log drizzle's text, which includes query parameters. Pre-existing and carried forward from the Stage 3 security review; API routes are unaffected.
+- `app/login/page.tsx` had a comment about `ALLOWED_EMAILS` on `main`. The page is rewritten on `multi-user`, where that comment is gone.
 - Promoting a preview deployment to production does not rebuild, so it bypasses the schema gate.
 
 **Model choice.** `GEMINI_MODEL` is `gemini-3.5-flash-lite`, chosen in phase 2 because `gemini-4-hydrogen` allows only 5 requests per minute on the free tier. `npm run calibrate` is the tool for revisiting it.
@@ -329,6 +336,8 @@ Known limitations, recorded rather than hidden:
 The plan's five phases are all built. Anything further is new scope: the Gemini Live API, a second user, or retrying guest mode from the backup branch.
 
 ## User identity (known weakness, not yet fixed)
+
+**Fixed on the `multi-user` branch, NOT in production.** There, accounts are keyed by provider id (`accounts`: `(provider, provider_account_id)`), `users.email` is information rather than identity, and an email change on GitHub no longer creates a new empty row (`MULTI_USER.md` sections 1 and 8). Production runs `main`, which still has the weakness below until Stage 3 is merged and the owner's row is linked with `scripts/link-owner-account.mts`. Everything under this heading describes `main`.
 
 **Sign-in is decided by GitHub id, but the `users` row is still found by
 email.** `ensureUser(email)` in `lib/db/users.ts` looks the row up by
