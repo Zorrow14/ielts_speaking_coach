@@ -68,7 +68,7 @@ function fakeDeps(over: Partial<ChangePasswordDeps> = {}) {
     getHash: async () => (calls.push("getHash"), "stored"),
     verify: async (p) => (calls.push("verify"), p === "oldpassword1"),
     hash: async () => (calls.push("hash"), "newhash"),
-    save: async () => void calls.push("save"),
+    save: async (expected, next) => (calls.push(`save:${expected}>${next}`), true),
     ...over,
   };
   return { deps, calls };
@@ -80,7 +80,7 @@ describe("runChangePassword", () => {
     const { deps, calls } = fakeDeps();
     const r = await runChangePassword(deps, good);
     assert.deepEqual(r, { to: "/login?error=password_changed", signOut: true });
-    assert.deepEqual(calls, ["limits", "getHash", "verify", "hash", "save"]);
+    assert.deepEqual(calls, ["limits", "getHash", "verify", "hash", "save:stored>newhash"]);
   });
   it("a non-credentials user is invalid_input and nothing runs", async () => {
     const { deps, calls } = fakeDeps();
@@ -94,7 +94,7 @@ describe("runChangePassword", () => {
     assert.equal((await runChangePassword(deps, { ...good, confirm: "different-one" })).to, "/settings?error=password_mismatch");
     assert.deepEqual(calls, []);
   });
-  it("a refused limit stops before the hash is read or verified", async () => {
+  it("limits are taken before the hash is read or verified: a refusal stops there", async () => {
     const { deps, calls } = fakeDeps({ limitsAllowed: async () => false });
     const r = await runChangePassword(deps, good);
     assert.deepEqual(r, { to: "/settings?error=rate_limited" });
@@ -104,7 +104,18 @@ describe("runChangePassword", () => {
     const { deps, calls } = fakeDeps();
     const r = await runChangePassword(deps, { ...good, current: "wrong-password" });
     assert.deepEqual(r, { to: "/settings?error=password_wrong" });
-    assert.ok(!calls.includes("save") && !calls.includes("hash"));
+    assert.ok(!calls.some((c) => c.startsWith("save")) && !calls.includes("hash"));
+  });
+  it("saves against the hash that was verified (compare-and-set)", async () => {
+    const { deps, calls } = fakeDeps({ getHash: async () => "verified-hash" });
+    await runChangePassword(deps, good);
+    assert.ok(calls.includes("save:verified-hash>newhash"));
+  });
+  it("a lost compare-and-set is try_again and does NOT sign out", async () => {
+    const { deps } = fakeDeps({ save: async () => false });
+    const r = await runChangePassword(deps, good);
+    assert.deepEqual(r, { to: "/settings?error=try_again" });
+    assert.equal("signOut" in r, false);
   });
   it("no stored hash is invalid_input", async () => {
     const { deps } = fakeDeps({ getHash: async () => null });
@@ -113,7 +124,7 @@ describe("runChangePassword", () => {
   it("a failing limit check propagates (fails closed), nothing saved", async () => {
     const { deps, calls } = fakeDeps({ limitsAllowed: async () => { throw new Error("db"); } });
     await assert.rejects(runChangePassword(deps, good));
-    assert.ok(!calls.includes("save"));
+    assert.ok(!calls.some((c) => c.startsWith("save")));
   });
 });
 

@@ -34,7 +34,7 @@ import {
   getAccountSummary,
   getPasswordHash,
   markNoticeSeen,
-  setPassword,
+  setPasswordIfUnchanged,
 } from "@/lib/db/identity";
 import { RequestLog } from "@/lib/log";
 
@@ -92,9 +92,10 @@ export async function changePasswordAction(form: FormData): Promise<void> {
         getHash: () => dbCall("settings.password.hash", () => getPasswordHash(user.id)),
         verify: verifyPassword,
         hash: hashPassword,
-        save: async (passwordHash) => {
-          await dbCall("settings.password.save", () => setPassword(user.id, passwordHash));
-        },
+        save: (expectedHash, newHash) =>
+          dbCall("settings.password.save", () =>
+            setPasswordIfUnchanged(user.id, expectedHash, newHash),
+          ),
       },
       { hasPassword: summary?.hasPassword === true, current, password, confirm },
     );

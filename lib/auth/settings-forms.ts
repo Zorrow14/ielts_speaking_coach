@@ -14,7 +14,11 @@
  *                                              -> rate_limited
  *   4. verify `current` against the stored hash (no stored hash -> invalid_input;
  *      wrong -> password_wrong)
- *   5. hash, save (setPassword bumps session_version), sign out.
+ *   5. hash, save with setPasswordIfUnchanged(verified hash) (bumps
+ *      session_version, deletes reset tokens), sign out. If the compare-and-set
+ *      matched nothing: try_again, no sign-out.
+ * The order rules -> limits -> verify is intentional: limits are taken before
+ * the hash is read or verified.
  * Nothing costly (scrypt) happens before step 3, and nothing here logs a value.
  */
 import { checkPasswordRules, normalisePassword } from "./password";
@@ -76,7 +80,11 @@ export type ChangePasswordDeps = {
   getHash(): Promise<string | null>;
   verify(password: string, hash: string): Promise<boolean>;
   hash(password: string): Promise<string>;
-  save(passwordHash: string): Promise<void>;
+  /**
+   * Compare-and-set: writes only if the stored hash is still `expectedHash`
+   * (the one that was verified). False means a concurrent reset or change won.
+   */
+  save(expectedHash: string, newHash: string): Promise<boolean>;
 };
 
 export type ChangePasswordResult = { to: string; signOut?: true };
@@ -102,6 +110,8 @@ export async function runChangePassword(
     return { to: "/settings?error=password_wrong" };
   }
 
-  await deps.save(await deps.hash(input.password));
+  const saved = await deps.save(stored, await deps.hash(input.password));
+  // False: a concurrent reset or change won. Nothing changed, so no sign-out.
+  if (!saved) return { to: "/settings?error=try_again" };
   return { to: "/login?error=password_changed", signOut: true };
 }

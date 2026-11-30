@@ -109,7 +109,7 @@ const SETTINGS_ERRORS = {
   password_mismatch: "The two passwords do not match.",
   confirm_mismatch: "The email you typed does not match your account email. Nothing was deleted.",
   last_admin: "You are the last admin, so this account cannot be deleted. Make another admin first.",
-  try_again: "That did not go through. Please try again.",
+  try_again: "Something changed at the same time, so nothing was changed. Please try again.",
   invalid_input: "That request was not valid. Check the values and try again.",
 } as const;
 

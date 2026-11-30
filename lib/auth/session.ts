@@ -29,9 +29,10 @@ import {
   maintenanceOn,
   pageOutcome,
   resolveRawSession,
-  routeRefusal,
+  routeRefusalWith,
   type CurrentUser,
   type RawSession,
+  type RequireUserOptions,
   type ResolvedSession,
 } from "./resolve-session";
 
@@ -63,9 +64,12 @@ export type RouteUser =
   | { ok: true; user: CurrentUser }
   | { ok: false; response: Response };
 
-export async function requireUser(log: RequestLog): Promise<RouteUser> {
+export async function requireUser(
+  log: RequestLog,
+  options: RequireUserOptions = {},
+): Promise<RouteUser> {
   const session = await resolveSession();
-  const refusal = routeRefusal(log, session);
+  const refusal = routeRefusalWith(log, session, options);
   if (refusal) return { ok: false, response: refusal };
   if (session.kind !== "ok") {
     // Unreachable: routeRefusal refuses every other kind. Fails closed anyway.
