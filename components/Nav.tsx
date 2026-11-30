@@ -17,7 +17,8 @@
  * inside it, Escape closes it, and focus returns to the More button on close,
  * all from the browser rather than hand-written code.
  *
- * Hidden on /login, where there is nothing to navigate to yet.
+ * Hidden on the public pages (sign-in, sign-up, password reset, privacy,
+ * terms) while signed out, where there is nothing to navigate to yet.
  */
 import Link from "next/link";
 import { usePathname } from "next/navigation";
@@ -40,12 +41,31 @@ const WEEKLY: Destination = { href: "/weekly", label: "Weekly report", icon: "ca
 /** What the "More" sheet holds; the More tab is active on any of these. */
 const MORE = [MISTAKES, VOCAB, WEEKLY];
 
+/** Pages a signed-out visitor can see; the nav has nowhere to take them. */
+const PUBLIC_PATHS = [
+  "/login",
+  "/signup",
+  "/verify",
+  "/reset",
+  "/reset/confirm",
+  "/privacy",
+  "/terms",
+];
+
 function isActive(pathname: string, href: string): boolean {
   if (href === "/") return pathname === "/";
   return pathname === href || pathname.startsWith(`${href}/`);
 }
 
-export default function Nav({ initialTheme }: { initialTheme: ThemeChoice }) {
+export default function Nav({
+  initialTheme,
+  signedIn,
+}: {
+  initialTheme: ThemeChoice;
+  signedIn: boolean;
+  /** Reserved for the Admin entry, added in the stage that builds /admin. */
+  isAdmin: boolean;
+}) {
   const pathname = usePathname();
   const sheetRef = useRef<HTMLDialogElement>(null);
   const [theme, setTheme] = useThemeChoice(initialTheme);
@@ -56,7 +76,7 @@ export default function Nav({ initialTheme }: { initialTheme: ThemeChoice }) {
     sheetRef.current?.close();
   }, [pathname]);
 
-  if (pathname === "/login") return null;
+  if (!signedIn && PUBLIC_PATHS.includes(pathname)) return null;
 
   const moreActive = MORE.some((item) => isActive(pathname, item.href));
 
