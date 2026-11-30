@@ -288,6 +288,96 @@
   }
 
   /* =====================================================================
+     Settings and the first-run notice
+     ===================================================================== */
+
+  .settings-section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
+
+  .settings-section > * {
+    margin: 0;
+  }
+
+  .settings-section--danger {
+    border-color: var(--color-danger);
+  }
+
+  .settings-facts {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    margin: 0;
+  }
+
+  .settings-facts__row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: var(--space-1) var(--space-4);
+  }
+
+  .settings-facts__row dt {
+    color: var(--color-text-muted);
+  }
+
+  .settings-facts__row dd {
+    margin: 0;
+  }
+
+  .settings-facts__email {
+    min-inline-size: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .settings-form {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-3);
+    max-width: 28rem;
+  }
+
+  .settings-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-3);
+  }
+
+  .settings-links {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
+    margin: 0;
+  }
+
+  .settings-links a {
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap-min);
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
+  .first-run {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: var(--space-3);
+    border-color: var(--color-accent);
+  }
+
+  .first-run > * {
+    margin: 0;
+  }
+
+  .first-run__title {
+    font-size: var(--text-md);
+  }
+
+  /* =====================================================================
      Privacy and terms: long plain text at a readable line length
      ===================================================================== */
 
@@ -316,6 +406,8 @@
 
   @media (forced-colors: active) {
     .admin-row,
+    .settings-section,
+    .first-run,
     .invite-code__value,
     .vocab-list li,
     .mistakes li {

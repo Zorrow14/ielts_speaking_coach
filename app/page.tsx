@@ -1,6 +1,8 @@
 import Link from "next/link";
 import { SessionUnavailableError, requirePageUser } from "@/lib/auth/session";
+import FirstRunNotice from "@/components/FirstRunNotice";
 import Icon from "@/components/Icon";
+import { firstRunNoticeNeeded } from "@/lib/auth/first-run";
 import { activity, currentStreak, fixTheseFirst } from "@/lib/db/progress";
 import type { RepeatedPair } from "@/lib/db/progress";
 import { signOutAction } from "./actions";
@@ -115,11 +117,13 @@ export default async function Home() {
     if (!(error instanceof SessionUnavailableError)) throw error;
   }
   const summary = await loadSummary(userId);
+  const showNotice = userId ? await firstRunNoticeNeeded(userId) : false;
   const now = new Date();
   const practisedToday = (summary?.answersToday ?? 0) > 0;
 
   return (
     <main className="shell home">
+      {showNotice ? <FirstRunNotice returnTo="/" /> : null}
       <header className="home__hero">
         <p className="eyebrow">{TODAY.format(now)}</p>
         <h1>{greeting(now)}</h1>

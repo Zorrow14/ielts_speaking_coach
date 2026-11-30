@@ -5,7 +5,7 @@
  *
  *   Phones (< 48rem): a bottom tab bar - Home, Practise, History, Progress,
  *   More. Thumbs reach the bottom of the screen, not the top. "More" opens a
- *   sheet with Mistakes, Vocabulary, Weekly, the theme switch and sign-out.
+ *   sheet with Mistakes, Vocabulary, Weekly, Settings, the theme switch and sign-out.
  *
  *   Wider screens: a left sidebar with every destination, the theme switch
  *   and sign-out.
@@ -37,6 +37,7 @@ const PROGRESS: Destination = { href: "/progress", label: "Progress", icon: "cha
 const MISTAKES: Destination = { href: "/mistakes", label: "Mistakes", icon: "target" };
 const VOCAB: Destination = { href: "/vocab", label: "Vocabulary", icon: "book" };
 const WEEKLY: Destination = { href: "/weekly", label: "Weekly report", icon: "calendar" };
+const SETTINGS: Destination = { href: "/settings", label: "Settings", icon: "sliders" };
 const ADMIN: Destination = { href: "/admin", label: "Admin", icon: "shield" };
 
 /** What the "More" sheet holds; the More tab is active on any of these. */
@@ -80,7 +81,7 @@ export default function Nav({
 
   if (!signedIn && PUBLIC_PATHS.includes(pathname)) return null;
 
-  const moreItems = isAdmin ? [...MORE, ADMIN] : MORE;
+  const moreItems = isAdmin ? [...MORE, SETTINGS, ADMIN] : [...MORE, SETTINGS];
   const moreActive = moreItems.some((item) => isActive(pathname, item.href));
 
   const link = (item: Destination) => {
@@ -146,6 +147,7 @@ export default function Nav({
         </div>
 
         <div className="nav__footer">
+          <ul className="nav__list">{link(SETTINGS)}</ul>
           <ThemeToggle value={theme} onChange={setTheme} idPrefix="sidebar" />
           {signOut}
         </div>
