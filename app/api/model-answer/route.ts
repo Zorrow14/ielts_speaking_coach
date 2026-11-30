@@ -66,7 +66,7 @@ export async function POST(request: Request) {
     }
 
     const allowance = await dbCall("consumeDailyAllowance", () =>
-      consumeDailyAllowance(userId, "model_answer"),
+      consumeDailyAllowance(userId, "model_answer", { role: current.user.role }),
     );
     if (!allowance.allowed) {
       return errorResponse(log, 429, allowance.message, {

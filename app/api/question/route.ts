@@ -41,7 +41,7 @@ export async function POST(request: Request) {
     const { part, previousQuestion, previousTranscript } = parsed.data;
 
     const allowance = await dbCall("consumeDailyAllowance", () =>
-      consumeDailyAllowance(userId, "question"),
+      consumeDailyAllowance(userId, "question", { role: current.user.role }),
     );
     if (!allowance.allowed) {
       return errorResponse(log, 429, allowance.message, {
