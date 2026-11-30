@@ -411,10 +411,14 @@ export type LimitScope =
   | "signup_ip"
   | "reset_ip"
   | "token_ip"
-  | "email_send";
+  | "email_send"
+  | "export_user";
 
 const HOUR = 3600;
 const DAY = 86400;
+
+/** Data exports per user per hour (scope export_user). */
+export const EXPORT_PER_HOUR = 5;
 
 /**
  * Single source of truth for each scope's window and default cap. The two
@@ -433,6 +437,7 @@ export const LIMITS: Readonly<
   reset_ip: Object.freeze({ windowSeconds: HOUR, cap: 10 }),
   token_ip: Object.freeze({ windowSeconds: HOUR, cap: 20 }),
   email_send: Object.freeze({ windowSeconds: HOUR, cap: 3 }),
+  export_user: Object.freeze({ windowSeconds: HOUR, cap: EXPORT_PER_HOUR }),
 });
 
 /**

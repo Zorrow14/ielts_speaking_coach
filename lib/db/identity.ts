@@ -264,6 +264,49 @@ export async function setPassword(
   return { sessionVersion: Number(row.session_version) };
 }
 
+/**
+ * Compare-and-set for change-password: only writes if the stored hash is still
+ * the one the caller verified. One statement; the user's reset tokens go in the
+ * same statement, and only when the update matched. False means nothing
+ * matched (a concurrent reset or change won, or no such user).
+ */
+export async function setPasswordIfUnchanged(
+  userId: string,
+  expectedHash: string,
+  newHash: string,
+): Promise<boolean> {
+  const db = getDb();
+  const result = await db.execute(sql`
+    with u as (
+      update users
+      set password_hash = ${newHash}, session_version = session_version + 1
+      where id = ${userId} and password_hash = ${expectedHash}
+      returning id
+    ),
+    d as (
+      delete from password_reset_tokens
+      where user_id in (select id from u)
+      returning id
+    )
+    select (select count(*) from u)::int as changed
+  `);
+  const row = result.rows[0] as Row | undefined;
+  return Number(row?.changed ?? 0) > 0;
+}
+
+/** notice_seen_at for one user: a Date, null if unseen, undefined if no such user. */
+export async function getNoticeSeenAt(
+  userId: string,
+): Promise<Date | null | undefined> {
+  const db = getDb();
+  const result = await db.execute(sql`
+    select notice_seen_at from users where id = ${userId} limit 1
+  `);
+  const row = result.rows[0] as Row | undefined;
+  if (!row) return undefined;
+  return toDate(row.notice_seen_at);
+}
+
 export type AccountSummary = {
   email: string;
   emailVerified: boolean;
