@@ -282,7 +282,7 @@ Every Gemini call (question, evaluation, model answer) uses a request against th
 - **Order and atomicity.**
   - Each counter is a single `insert ... on conflict do update ... where used < cap` statement, as today.
   - `consumeDailyAllowance(userId, route, { role })` takes them in this order: per-user day, per-user evaluations (non-admin, evaluate only), burst, global evaluations (non-admin, evaluate only), global requests (non-admin).
-  - A refusal refunds the earlier units.
+  - A refusal refunds the earlier units, except one burst (minute) unit, which a refused request always spends, so a client at a cap is held to the burst rate (as built in Stage 4; see 11c's deviations). A database error part-way rolls back every unit taken in that call.
   - **Each window start is computed once per call and passed as a literal** to both the consume and the refund, so a refusal at midnight can't refund the next day's bucket. This also fixes the existing day and burst pair.
   - `role` is optional and defaults to `'user'` (the strictest), so the existing cap-race tests compile and keep passing unchanged.
   - `CapResult.limit` gains `"evaluations"` and `"global"`.
