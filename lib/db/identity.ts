@@ -264,6 +264,54 @@ export async function setPassword(
   return { sessionVersion: Number(row.session_version) };
 }
 
+export type AccountSummary = {
+  email: string;
+  emailVerified: boolean;
+  role: Role;
+  createdAt: Date;
+  hasPassword: boolean;
+  noticeSeenAt: Date | null;
+  methods: Array<{ provider: Provider; createdAt: Date }>;
+};
+
+/** What Settings shows. Never returns the password hash. Null if the user is gone. */
+export async function getAccountSummary(
+  userId: string,
+): Promise<AccountSummary | null> {
+  const db = getDb();
+  const result = await db.execute(sql`
+    select email, email_verified_at, role, created_at,
+           (password_hash is not null) as has_password, notice_seen_at
+    from users
+    where id = ${userId}
+    limit 1
+  `);
+  const row = result.rows[0] as Row | undefined;
+  if (!row) return null;
+  return {
+    email: String(row.email),
+    emailVerified:
+      row.email_verified_at !== null && row.email_verified_at !== undefined,
+    role: row.role as Role,
+    createdAt: new Date(row.created_at as string),
+    hasPassword: Boolean(row.has_password),
+    noticeSeenAt: toDate(row.notice_seen_at),
+    methods: await listAccounts(userId),
+  };
+}
+
+/** For verifying the current password in change-password. Nothing else may use it. */
+export async function getPasswordHash(userId: string): Promise<string | null> {
+  const db = getDb();
+  const result = await db.execute(sql`
+    select password_hash from users where id = ${userId} limit 1
+  `);
+  const row = result.rows[0] as Row | undefined;
+  return row && row.password_hash !== null && row.password_hash !== undefined
+    ? String(row.password_hash)
+    : null;
+}
+
 export async function markNoticeSeen(userId: string): Promise<void> {
   const db = getDb();
   await db.execute(sql`
