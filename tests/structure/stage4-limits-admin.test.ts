@@ -361,7 +361,7 @@ describe("lib/rate-limit.ts refusal messages (MULTI_USER.md 11c)", () => {
     assert.match(text, /limit:\s*"global"/);
     assert.doesNotMatch(
       text,
-      /\b(gEvalCap|gReqCap|gKey|gStart|globalDailyEvalCap|globalDailyRequestCap)\b/,
+      /\b(gEvalCap|gReqCap|gKey|gEvalStart|gReqStart|globalDailyEvalCap|globalDailyRequestCap)\b/,
       "the global refusal must not leak a shared figure",
     );
   });
