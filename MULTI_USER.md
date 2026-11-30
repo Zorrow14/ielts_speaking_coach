@@ -166,7 +166,7 @@ Rejected:
 **Password reset.**
 - `/reset` takes an email and returns "Check your inbox" immediately. The rest runs in `after()`: a token is created and sent only if a credentials user with that verified email exists.
 - `password_reset_tokens` holds `user_id` (`CASCADE`), `token_hash` (256 bits, stored as SHA-256, unique), `expires_at` (1 hour) and `created_at`. Issuing a new token deletes that user's older ones.
-- The link is `/reset#t=<token>`, handled the same way as `/verify`.
+- The link is `/reset/confirm#t=<token>`, handled the same way as `/verify`.
 - Setting the new password uses `delete ... returning user_id`, then bumps `session_version`, which signs out every session.
 
 **Change password** (Settings, credentials users only).
@@ -540,7 +540,7 @@ clientIp(headers: Headers): string | null;             // IPv6 grouped by /64
 | Path | Public | Logic owner | Markup owner |
 |---|---|---|---|
 | `/login`, `/signup` | yes. The page itself sends a visitor whose state is `ok` to `/`; the proxy doesn't. | auth-builder (`actions.ts` in each folder) | ui-builder |
-| `/verify`, `/reset` | yes, with `no-store` | auth-builder | ui-builder |
+| `/verify`, `/reset`, `/reset/confirm` | yes, with `no-store` | auth-builder | ui-builder |
 | `/auth/end` | yes (it only clears the caller's own cookie) | auth-builder | none |
 | `/privacy`, `/terms` | yes. They show the nav only to a signed-in visitor. | none | ui-builder |
 | `/api/auth/[...nextauth]` | yes (Auth.js) | auth-builder | none |
@@ -551,6 +551,59 @@ clientIp(headers: Headers): string | null;             // IPv6 grouped by /64
 | every other path | no | unchanged | unchanged |
 
 **Nav:** `app/layout.tsx` calls `getViewer()` (auth-builder) and passes `isAdmin` and `signedIn` to `<Nav>` (ui-builder).
+
+### 11a. Stage 3 page and action contract
+
+This is written before Stage 3 starts so auth-builder and ui-builder can work in parallel on separate files.
+
+**Who owns what:**
+- auth-builder owns every `actions.ts`, every route handler, `lib/auth/*`, `auth.ts`, `auth.config.ts`, `proxy.ts`, `app/layout.tsx`, and the `no-store` headers in `next.config.ts`.
+- ui-builder owns every `page.tsx` listed below, `components/*` and `app/styles/*`.
+
+**How forms behave:**
+- Forms are plain `<form action={serverAction}>`. Nothing here uses `useActionState`.
+- Results come back as a redirect carrying `?error=<code>` or `?notice=<code>`.
+- The page renders only known keys, through `messageFor(kind, code)` from `lib/auth/messages.ts`, so the forms work without JavaScript. The only exception is the token pages, which need JavaScript for the fragment.
+
+**Pages and the actions they post to.** Each field is a form field name. Each action redirects as listed.
+
+| Page (ui-builder) | Server action (auth-builder) | Fields | Result |
+|---|---|---|---|
+| `/login` | `app/login/actions.ts` `signInWithProvider` | `provider` = `google` \| `github` | OAuth redirect, or `/login?error=` |
+| `/login` | `signInWithPassword` | `email`, `password` | `/` or `/login?error=credentials\|disabled\|…` |
+| `/signup` (no valid invite cookie) | `app/signup/actions.ts` `checkInviteCode` | `code` | `/signup` with the cookie set, or `/signup?error=invite_invalid\|rate_limited\|signup_closed` |
+| `/signup` (valid invite cookie) | `signUpWithProvider` | `provider` | OAuth redirect, or `/signup?error=` |
+| `/signup` (valid invite cookie) | `requestEmailSignup` | `email` | `/signup?notice=signup_sent` |
+| `/verify` (token taken from `#t=`) | `app/verify/actions.ts` `completeSignup` | `token` (hidden), `password`, `confirm` | `/` signed in, or `/verify?error=token_invalid\|password_rules\|password_mismatch\|signup_closed\|rate_limited` |
+| `/reset` | `app/reset/actions.ts` `requestReset` | `email` | `/reset?notice=reset_sent` |
+| `/reset/confirm` (token taken from `#t=`) | `completeReset` | `token` (hidden), `password`, `confirm` | `/login?notice=reset_done`, or `/reset/confirm?error=…` |
+
+**Helpers pages may call:**
+
+```ts
+// lib/auth/page-state.ts (auth-builder)
+redirectIfSignedIn(): Promise<void>       // /login and /signup: state "ok" goes to "/"
+signupPageState(): Promise<"closed" | "need_invite" | "choose_method">
+messageFor(kind: "error" | "notice", code: string | undefined): string | null   // unknown code: default text or null
+```
+
+**Message codes.** `lib/auth/messages.ts` holds every code, both errors and notices. On top of the section 11 error codes it adds:
+- errors: `token_invalid`, `password_rules`, `password_mismatch`;
+- notices: `signup_sent`, `reset_sent`, `reset_done`.
+
+**Token pages.** `components/FragmentToken.tsx` (ui-builder) is a client component that:
+- reads `#t=` from the address;
+- calls `history.replaceState` to remove it;
+- fills `<input type="hidden" name="token">`;
+- disables the submit button when there is no token, and explains why.
+
+`/reset` is the request form. `/reset/confirm` is the set-password form.
+
+**Public paths:** `/login`, `/signup`, `/verify`, `/reset`, `/reset/confirm`, `/auth/end`, `/privacy`, `/terms`, `/api/auth/*` and `/api/health`.
+
+**Provider buttons** are plain text ("Continue with Google", "Continue with GitHub"). No logos are drawn; adding them is a later decision.
+
+**Nav** gets the props `signedIn` and `isAdmin`. It hides itself on public pages when the visitor is signed out. The Settings and Admin entries are added in the stages that build those pages, so there are no dead links.
 
 ## 12. Env vars (names only; values are set by the owner)
 
