@@ -43,6 +43,7 @@ export const NOTICE_MESSAGES = {
   reset_sent:
     "Check your inbox. If a password account exists for that address, we have sent a link to reset it.",
   reset_done: "Your password was changed. Sign in with the new one.",
+  account_deleted: "Your account and all its data were deleted.",
 } as const;
 
 export type ErrorCode = keyof typeof ERROR_MESSAGES;
@@ -99,4 +100,53 @@ export function adminMessageFor(
   if (typeof code !== "string" || code === "") return null;
   const table: Record<string, string> = kind === "error" ? ADMIN_ERRORS : ADMIN_NOTICES;
   return has(table, code) ? table[code] : null;
+}
+
+const SETTINGS_ERRORS = {
+  rate_limited: "Too many attempts. Please try again later.",
+  password_wrong: "Your current password is not correct.",
+  password_rules: "Choose a password of 10 to 128 characters.",
+  password_mismatch: "The two passwords do not match.",
+  confirm_mismatch: "The email you typed does not match your account email. Nothing was deleted.",
+  last_admin: "You are the last admin, so this account cannot be deleted. Make another admin first.",
+  try_again: "That did not go through. Please try again.",
+  invalid_input: "That request was not valid. Check the values and try again.",
+} as const;
+
+const PROVIDER_NAMES = { github: "GitHub", google: "Google" } as const;
+
+const first = (value: string | string[] | undefined) =>
+  typeof value === "string" ? value : Array.isArray(value) && typeof value[0] === "string" ? value[0] : undefined;
+
+/**
+ * The one message /settings shows, or null. Order: error, link_error, linked,
+ * notice. Only the listed codes ever render; anything else is null, so a crafted
+ * link can neither inject text nor reveal which codes exist.
+ */
+export function settingsMessageFor(params: {
+  notice?: string | string[];
+  error?: string | string[];
+  linked?: string | string[];
+  link_error?: string | string[];
+}): { kind: "error" | "notice"; text: string } | null {
+  const error = first(params.error);
+  if (error !== undefined && has(SETTINGS_ERRORS, error)) {
+    return { kind: "error", text: SETTINGS_ERRORS[error as keyof typeof SETTINGS_ERRORS] };
+  }
+  const linkError = first(params.link_error);
+  const linked = first(params.linked);
+  const provider =
+    linked !== undefined && has(PROVIDER_NAMES, linked)
+      ? PROVIDER_NAMES[linked as keyof typeof PROVIDER_NAMES]
+      : "GitHub or Google";
+  if (linkError === "elsewhere") {
+    return { kind: "error", text: `That ${provider} account is already linked to a different account here.` };
+  }
+  if (linkError === "provider_taken") {
+    return { kind: "error", text: `You already have a ${provider} account linked.` };
+  }
+  if (linked !== undefined && has(PROVIDER_NAMES, linked)) {
+    return { kind: "notice", text: `${PROVIDER_NAMES[linked as keyof typeof PROVIDER_NAMES]} is now linked to your account.` };
+  }
+  return null;
 }
