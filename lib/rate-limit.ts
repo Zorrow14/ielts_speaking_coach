@@ -44,22 +44,33 @@ export function burstCap(): number {
   return positiveInt(process.env.BURST_REQUEST_CAP, DEFAULT_BURST_CAP);
 }
 
-/** Per-user evaluations a day, non-admin (USER_DAILY_EVAL_CAP). */
+/**
+ * Per-user evaluations a day, non-admin (USER_DAILY_EVAL_CAP). 0 is valid and
+ * closes the limit: no non-admin evaluations. Garbage or negative falls back
+ * to the default.
+ */
 export function userDailyEvalCap(): number {
-  return positiveInt(process.env.USER_DAILY_EVAL_CAP, DEFAULT_USER_EVAL_CAP);
+  return nonNegativeInt(process.env.USER_DAILY_EVAL_CAP, DEFAULT_USER_EVAL_CAP);
 }
 
-/** Evaluations a day across all non-admin users (GLOBAL_DAILY_EVAL_CAP). */
+/** Evaluations a day across all non-admin users (GLOBAL_DAILY_EVAL_CAP). 0 closes it. */
 export function globalDailyEvalCap(): number {
-  return positiveInt(process.env.GLOBAL_DAILY_EVAL_CAP, DEFAULT_GLOBAL_EVAL_CAP);
+  return nonNegativeInt(process.env.GLOBAL_DAILY_EVAL_CAP, DEFAULT_GLOBAL_EVAL_CAP);
 }
 
-/** Gemini requests a day across all non-admin users (GLOBAL_DAILY_REQUEST_CAP). */
+/** Gemini requests a day across all non-admin users (GLOBAL_DAILY_REQUEST_CAP). 0 closes it. */
 export function globalDailyRequestCap(): number {
-  return positiveInt(
+  return nonNegativeInt(
     process.env.GLOBAL_DAILY_REQUEST_CAP,
     DEFAULT_GLOBAL_REQUEST_CAP,
   );
+}
+
+function nonNegativeInt(raw: string | undefined, fallback: number): number {
+  const v = raw?.trim();
+  if (!v || !/^\d+$/.test(v)) return fallback;
+  const parsed = Number.parseInt(v, 10);
+  return Number.isSafeInteger(parsed) ? parsed : fallback;
 }
 
 function positiveInt(raw: string | undefined, fallback: number): number {
@@ -187,9 +198,20 @@ const GLOBAL_KEY = "all";
  *
  * Order: per-user day, per-user evaluations (non-admin, evaluate only), burst,
  * global evaluations (non-admin, evaluate only), global requests (non-admin).
- * A refusal refunds every unit already taken in this call, in reverse, so a
- * refused user does not lose quota. Admins never touch the evaluation or
- * global counters.
+ * Admins never touch the evaluation or global counters.
+ *
+ * A refused request still spends one burst (minute) unit, so a client sitting
+ * at a cap cannot loop for free: any client, allowed or refused, gets at most
+ * BURST_REQUEST_CAP requests a minute through the counters. Concretely:
+ *  - a daily or evaluations refusal refunds the non-minute units it took, then
+ *    spends one minute unit; if the minute is already full the answer is the
+ *    burst refusal instead;
+ *  - a burst refusal spends nothing (the minute was already full);
+ *  - a global refusal refunds the day, evaluation and global units but keeps
+ *    the minute unit.
+ * If the database throws midway, every unit taken in this call, minute
+ * included, is given back on a best-effort basis and the original error is
+ * rethrown.
  *
  * Counted BEFORE the Gemini call on purpose: a failed call still spends the
  * provider's quota, so it should still spend ours.
@@ -222,85 +244,147 @@ export async function consumeDailyAllowanceAt(
 
   const dayStart = startFor("day", now);
   const minuteStart = startFor("minute", now);
-  const gStart = alignedStart(now, LIMITS.global_evaluations.windowSeconds);
+  // Each scope's window start comes from its own window length.
+  const gEvalStart = alignedStart(now, LIMITS.global_evaluations.windowSeconds);
+  const gReqStart = alignedStart(now, LIMITS.global_requests.windowSeconds);
 
-  // Units taken so far, undone in reverse on a refusal.
-  const undo: Array<() => Promise<void>> = [];
-  const rollBack = async () => {
-    for (const fn of undo.reverse()) await fn();
+  // Units taken so far, undone newest first. Each entry is removed before it
+  // runs, so nothing is ever refunded twice.
+  const undo: Array<{ minute: boolean; fn: () => Promise<void> }> = [];
+  const rollBack = async (includeMinute: boolean, swallow: boolean) => {
+    while (undo.length > 0) {
+      const entry = undo.pop()!;
+      if (entry.minute && !includeMinute) continue;
+      if (swallow) {
+        try {
+          await entry.fn();
+        } catch {
+          // best effort
+        }
+      } else {
+        await entry.fn();
+      }
+    }
   };
 
-  const dayUsed = await consume(userId, "day", dayStart, daily);
-  if (dayUsed === null) {
-    return {
-      allowed: false,
-      used: await currentUsage(userId, "day", dayStart),
-      cap: daily,
-      limit: "daily",
-      message: `You have used today's ${daily} practice requests. The allowance resets at midnight UTC.`,
-    };
-  }
-  undo.push(() => refund(userId, "day", dayStart));
+  const burstRefusal = (used: number): CapResult => ({
+    allowed: false,
+    used,
+    cap: daily,
+    limit: "burst",
+    message: `That is more than ${burst} requests in a minute. Wait a moment and try again - this guard exists so a stuck retry cannot burn the day's allowance.`,
+  });
 
-  if (countsEval) {
-    const evalUsed = await consume(userId, "day_evaluate", dayStart, evalCap);
-    if (evalUsed === null) {
-      await rollBack();
+  // A daily or evaluations refusal: give back the non-minute units, spend one
+  // minute unit, and answer burst instead if the minute was already full.
+  const refuseSpendingBurst = async (
+    refusal: Extract<CapResult, { allowed: false }>,
+    burstUsed: number,
+  ): Promise<CapResult> => {
+    await rollBack(false, false);
+    const m = await consume(userId, "minute", minuteStart, burst);
+    return m === null ? burstRefusal(burstUsed) : refusal;
+  };
+
+  try {
+    const dayUsed = await consume(userId, "day", dayStart, daily);
+    if (dayUsed === null) {
+      const used = await currentUsage(userId, "day", dayStart);
+      return await refuseSpendingBurst(
+        {
+          allowed: false,
+          used,
+          cap: daily,
+          limit: "daily",
+          message: `You have used today's ${daily} practice requests. The allowance resets at midnight UTC.`,
+        },
+        used,
+      );
+    }
+    undo.push({ minute: false, fn: () => refund(userId, "day", dayStart) });
+
+    if (countsEval) {
+      // A cap of 0 closes the limit; a counter insert would otherwise admit
+      // the first request, so it is refused without touching the counter.
+      const evalUsed =
+        evalCap === 0
+          ? null
+          : await consume(userId, "day_evaluate", dayStart, evalCap);
+      if (evalUsed === null) {
+        return await refuseSpendingBurst(
+          {
+            allowed: false,
+            used: await currentUsage(userId, "day_evaluate", dayStart),
+            cap: evalCap,
+            limit: "evaluations",
+            message: `You've used today's ${evalCap} marked answers. The limit resets at midnight UTC.`,
+          },
+          dayUsed - 1,
+        );
+      }
+      undo.push({
+        minute: false,
+        fn: () => refund(userId, "day_evaluate", dayStart),
+      });
+    }
+
+    const minuteUsed = await consume(userId, "minute", minuteStart, burst);
+    if (minuteUsed === null) {
+      // Hand the earlier units back: the request never happened.
+      await rollBack(false, false);
+      return burstRefusal(dayUsed - 1);
+    }
+    undo.push({
+      minute: true,
+      fn: () => refund(userId, "minute", minuteStart),
+    });
+
+    // The global refusal reports the user's own figures, so it never leaks the
+    // shared total. The minute unit is kept: a refusal costs a burst unit.
+    const globalRefusal = async (): Promise<CapResult> => {
+      await rollBack(false, false);
       return {
         allowed: false,
-        used: await currentUsage(userId, "day_evaluate", dayStart),
-        cap: evalCap,
-        limit: "evaluations",
-        message: `You've used today's ${evalCap} marked answers. The limit resets at midnight UTC.`,
+        used: dayUsed - 1,
+        cap: daily,
+        limit: "global",
+        message:
+          "Today's shared limit has been reached. Please try again tomorrow.",
       };
+    };
+
+    if (countsEval) {
+      const ok =
+        gEvalCap === 0
+          ? false
+          : await consumeLimitAt("global_evaluations", gKey, gEvalCap, gEvalStart);
+      if (!ok) return await globalRefusal();
+      undo.push({
+        minute: false,
+        fn: () => refundLimit("global_evaluations", gKey, gEvalStart),
+      });
     }
-    undo.push(() => refund(userId, "day_evaluate", dayStart));
+
+    if (!admin) {
+      const ok =
+        gReqCap === 0
+          ? false
+          : await consumeLimitAt("global_requests", gKey, gReqCap, gReqStart);
+      if (!ok) return await globalRefusal();
+      undo.push({
+        minute: false,
+        fn: () => refundLimit("global_requests", gKey, gReqStart),
+      });
+    }
+
+    // Audit trail of which route spent what. Not used for enforcement.
+    await getDb().insert(apiRequests).values({ userId, route });
+
+    return { allowed: true, used: dayUsed, cap: daily };
+  } catch (error) {
+    await rollBack(true, true);
+    throw error;
   }
-
-  const minuteUsed = await consume(userId, "minute", minuteStart, burst);
-  if (minuteUsed === null) {
-    // Hand the earlier units back: the request never happened.
-    await rollBack();
-    return {
-      allowed: false,
-      used: dayUsed - 1,
-      cap: daily,
-      limit: "burst",
-      message: `That is more than ${burst} requests in a minute. Wait a moment and try again - this guard exists so a stuck retry cannot burn the day's allowance.`,
-    };
-  }
-  undo.push(() => refund(userId, "minute", minuteStart));
-
-  // The global refusal reports the user's own figures, so it never leaks the
-  // shared total.
-  const globalRefusal = async (): Promise<CapResult> => {
-    await rollBack();
-    return {
-      allowed: false,
-      used: dayUsed - 1,
-      cap: daily,
-      limit: "global",
-      message:
-        "Today's shared limit has been reached. Please try again tomorrow.",
-    };
-  };
-
-  if (countsEval) {
-    const ok = await consumeLimitAt("global_evaluations", gKey, gEvalCap, gStart);
-    if (!ok) return globalRefusal();
-    undo.push(() => refundLimit("global_evaluations", gKey, gStart));
-  }
-
-  if (!admin) {
-    const ok = await consumeLimitAt("global_requests", gKey, gReqCap, gStart);
-    if (!ok) return globalRefusal();
-    undo.push(() => refundLimit("global_requests", gKey, gStart));
-  }
-
-  // Audit trail of which route spent what. Not used for enforcement.
-  await getDb().insert(apiRequests).values({ userId, route });
-
-  return { allowed: true, used: dayUsed, cap: daily };
 }
 
 /** Today's usage without consuming anything, for display. */

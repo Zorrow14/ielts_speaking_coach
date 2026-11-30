@@ -14,7 +14,14 @@ import { randomUUID } from "node:crypto";
 import { after, describe, it } from "node:test";
 import { sql } from "drizzle-orm";
 import { getDb } from "../../lib/db";
-import { consumeDailyAllowanceAt } from "../../lib/rate-limit";
+import {
+  burstCap,
+  consumeDailyAllowanceAt,
+  dailyCap,
+  globalDailyEvalCap,
+  globalDailyRequestCap,
+  userDailyEvalCap,
+} from "../../lib/rate-limit";
 import { createTracker, skip } from "./helpers";
 
 const t = createTracker();
@@ -77,7 +84,7 @@ describe("consumeDailyAllowance order and refunds", { skip }, () => {
     const used = await usage(u);
     assert.equal(used.day, 2, "the refused call's day unit was given back");
     assert.equal(used.day_evaluate, 2);
-    assert.equal(used.minute, 2, "and it never reached the burst counter");
+    assert.equal(used.minute, 3, "a refusal still spends one burst unit");
     assert.equal(await globalUsed("global_evaluations", k), 2);
     assert.equal(await globalUsed("global_requests", k), 2);
   });
@@ -156,7 +163,7 @@ describe("consumeDailyAllowance order and refunds", { skip }, () => {
     assert.equal(await globalUsed("global_requests", k), 3);
     assert.equal(await globalUsed("global_evaluations", k), 1, "the refused evaluation's global evaluation unit was refunded");
     const u = await usage(users[3]);
-    assert.deepEqual(u, { day: 0, day_evaluate: 0, minute: 0 });
+    assert.deepEqual(u, { day: 0, day_evaluate: 0, minute: 1 }, "global refusal refunds all but the burst unit");
   });
 
   it("parallel evaluate calls at the last global evaluation slots: exactly K allowed, the refused are fully refunded", async () => {
@@ -177,10 +184,154 @@ describe("consumeDailyAllowance order and refunds", { skip }, () => {
     for (let i = 0; i < N; i++) {
       const u = await usage(users[i]);
       const expected = allowed[i] ? 1 : 0;
-      assert.deepEqual(u, { day: expected, day_evaluate: expected, minute: expected }, `user ${i}`);
+      assert.deepEqual(u, { day: expected, day_evaluate: expected, minute: 1 }, `user ${i}`);
       const r = results[i];
       if (!r.allowed) assert.equal(r.limit, "global");
     }
+  });
+});
+
+async function withEnv(vars: Record<string, string>, fn: () => Promise<void>) {
+  const prev: Record<string, string | undefined> = {};
+  for (const k of Object.keys(vars)) {
+    prev[k] = process.env[k];
+    process.env[k] = vars[k];
+  }
+  try {
+    await fn();
+  } finally {
+    for (const k of Object.keys(vars)) {
+      if (prev[k] === undefined) delete process.env[k];
+      else process.env[k] = prev[k];
+    }
+  }
+}
+
+describe("a refused request still spends a burst unit", { skip }, () => {
+  // A fixed instant, so the calls cannot straddle a minute boundary.
+  const at = new Date(Date.UTC(2020, 5, 15, 12, 30, 10));
+
+  it("daily refusals spend minute units until the burst refusal takes over", async () => {
+    const u = await t.user({ label: "dailyburst" });
+    await withEnv({ DAILY_REQUEST_CAP: "1", BURST_REQUEST_CAP: "3" }, async () => {
+      const o = { role: "admin" as const, globalKey: gkey() };
+      const r = [];
+      for (let i = 0; i < 5; i++) r.push(await consumeDailyAllowanceAt(at, u, "question", o));
+      assert.deepEqual(r.map((x) => (x.allowed ? "ok" : x.limit)), ["ok", "daily", "daily", "burst", "burst"]);
+      const used = await usage(u);
+      assert.equal(used.day, 1);
+      assert.equal(used.minute, 3, "the minute counter stops at the burst cap");
+    });
+  });
+
+  it("evaluation refusals spend minute units, refund the day unit, then answer burst", async () => {
+    const u = await t.user({ label: "evalburst" });
+    await withEnv({ BURST_REQUEST_CAP: "3" }, async () => {
+      const o = { userEvalCap: 1, globalEvalCap: big, globalRequestCap: big, globalKey: gkey() };
+      const r = [];
+      for (let i = 0; i < 4; i++) r.push(await consumeDailyAllowanceAt(at, u, "evaluate", o));
+      assert.deepEqual(r.map((x) => (x.allowed ? "ok" : x.limit)), ["ok", "evaluations", "evaluations", "burst"]);
+      const used = await usage(u);
+      assert.equal(used.day, 1, "refused calls' day units were given back");
+      assert.equal(used.day_evaluate, 1);
+      assert.equal(used.minute, 3);
+    });
+  });
+
+  it("a global refusal keeps its minute unit and refunds the rest", async () => {
+    const u = await t.user({ label: "globburst" });
+    const k = gkey();
+    const o = { userEvalCap: big, globalEvalCap: big, globalRequestCap: 1, globalKey: k };
+    const first = await consumeDailyAllowanceAt(at, u, "question", o);
+    const second = await consumeDailyAllowanceAt(at, u, "question", o);
+    assert.equal(first.allowed, true);
+    assert.equal(second.allowed === false && second.limit, "global");
+    const used = await usage(u);
+    assert.equal(used.day, 1);
+    assert.equal(used.minute, 2);
+    assert.equal(await globalUsed("global_requests", k), 1);
+  });
+});
+
+describe("a database error midway gives every unit back", { skip }, () => {
+  it("rolls back day, evaluation and minute units, then rethrows the original error", async () => {
+    const u = await t.user({ label: "dberr" });
+    // An empty global key makes consumeLimitAt throw after the three per-user
+    // units are taken: a clean mid-sequence failure without mocking the driver.
+    await assert.rejects(
+      consumeDailyAllowanceAt(now(), u, "evaluate", {
+        userEvalCap: 5, globalEvalCap: big, globalRequestCap: big, globalKey: "",
+      }),
+      /keyHash must be a non-empty string/,
+    );
+    assert.deepEqual(await usage(u), { day: 0, day_evaluate: 0, minute: 0 });
+  });
+});
+
+describe("caps that can close", { skip }, () => {
+  it("0 is accepted for the three new caps; garbage and negatives fall back; the old two keep positive-only", async () => {
+    await withEnv(
+      { USER_DAILY_EVAL_CAP: "0", GLOBAL_DAILY_EVAL_CAP: "0", GLOBAL_DAILY_REQUEST_CAP: "0", DAILY_REQUEST_CAP: "0", BURST_REQUEST_CAP: "0" },
+      async () => {
+        assert.equal(userDailyEvalCap(), 0);
+        assert.equal(globalDailyEvalCap(), 0);
+        assert.equal(globalDailyRequestCap(), 0);
+        assert.equal(dailyCap(), 40, "0 is not valid for the daily cap");
+        assert.equal(burstCap(), 6, "0 is not valid for the burst cap");
+      },
+    );
+    for (const bad of ["-1", "abc", "", "1.5", "2x"]) {
+      await withEnv(
+        { USER_DAILY_EVAL_CAP: bad, GLOBAL_DAILY_EVAL_CAP: bad, GLOBAL_DAILY_REQUEST_CAP: bad },
+        async () => {
+          assert.equal(userDailyEvalCap(), 10, bad);
+          assert.equal(globalDailyEvalCap(), 60, bad);
+          assert.equal(globalDailyRequestCap(), 150, bad);
+        },
+      );
+    }
+  });
+
+  it("a user evaluation cap of 0 refuses every non-admin evaluation as evaluations, with used 0", async () => {
+    const u = await t.user({ label: "zero-eval" });
+    const k = gkey();
+    const o = { userEvalCap: 0, globalEvalCap: big, globalRequestCap: big, globalKey: k };
+    const r = await consumeDailyAllowanceAt(now(), u, "evaluate", o);
+    assert.equal(r.allowed, false);
+    if (r.allowed) return;
+    assert.equal(r.limit, "evaluations");
+    assert.equal(r.cap, 0);
+    assert.equal(r.used, 0);
+    assert.equal(r.message, "You've used today's 0 marked answers. The limit resets at midnight UTC.");
+    const used = await usage(u);
+    assert.equal(used.day, 0, "day unit refunded");
+    assert.equal(used.day_evaluate, 0);
+    assert.equal((await consumeDailyAllowanceAt(now(), u, "question", o)).allowed, true, "questions are not evaluations");
+  });
+
+  it("a global evaluation cap of 0 refuses evaluations as global; questions still pass", async () => {
+    const u = await t.user({ label: "zero-geval" });
+    const k = gkey();
+    const o = { userEvalCap: big, globalEvalCap: 0, globalRequestCap: big, globalKey: k };
+    const r = await consumeDailyAllowanceAt(now(), u, "evaluate", o);
+    assert.equal(r.allowed === false && r.limit, "global");
+    assert.equal(await globalUsed("global_evaluations", k), 0);
+    assert.equal(await globalUsed("global_requests", k), 0);
+    assert.equal((await consumeDailyAllowanceAt(now(), u, "question", o)).allowed, true);
+  });
+
+  it("a global request cap of 0 refuses every non-admin request but not an admin's", async () => {
+    const u = await t.user({ label: "zero-greq" });
+    const k = gkey();
+    const o = { userEvalCap: big, globalEvalCap: big, globalRequestCap: 0, globalKey: k };
+    const r = await consumeDailyAllowanceAt(now(), u, "evaluate", o);
+    assert.equal(r.allowed === false && r.limit, "global");
+    assert.equal(r.allowed === false && r.used, 0);
+    assert.equal(await globalUsed("global_evaluations", k), 0, "the evaluation unit was refunded");
+    assert.equal(
+      (await consumeDailyAllowanceAt(now(), u, "question", { ...o, role: "admin" })).allowed,
+      true,
+    );
   });
 });
 
@@ -219,7 +370,8 @@ describe("window boundary", { skip }, () => {
   it("the global counters use the same aligned window", async () => {
     const u = await t.user({ label: "gwin" });
     const k = gkey();
-    const at = new Date(Date.UTC(2020, 5, 15, 12, 0, 0));
+    const at = new Date(Date.now() - 3600_000);
+    const expectedStart = new Date(Math.floor(at.getTime() / 86400_000) * 86400_000).toISOString();
     await consumeDailyAllowanceAt(at, u, "evaluate", {
       userEvalCap: big, globalEvalCap: big, globalRequestCap: big, globalKey: k,
     });
@@ -227,6 +379,6 @@ describe("window boundary", { skip }, () => {
       select window_start from limit_buckets where scope = 'global_evaluations' and key_hash = ${k}
     `);
     assert.equal(r.rows.length, 1);
-    assert.equal(new Date((r.rows[0] as { window_start: string }).window_start).toISOString(), "2020-06-15T00:00:00.000Z");
+    assert.equal(new Date((r.rows[0] as { window_start: string }).window_start).toISOString(), expectedStart);
   });
 });

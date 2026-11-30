@@ -190,7 +190,8 @@ describe("deleteAccount", { skip }, () => {
     await addVocab(userId, { phrase: "x" });
     await createResetToken(userId, `rt-${randomUUID()}`, new Date(Date.now() + 3_600_000));
     process.env.BURST_REQUEST_CAP = "1000";
-    await consumeDailyAllowance(userId, "question"); // api_requests + rate_buckets
+    // api_requests + rate_buckets; the role is a parameter, so the shared global counters stay untouched.
+    await consumeDailyAllowance(userId, "question", { role: "admin" });
     delete process.env.BURST_REQUEST_CAP;
     await getDb().execute(sql`
       insert into accounts (user_id, provider, provider_account_id)
@@ -263,6 +264,25 @@ describe("setUserDisabled", { skip }, () => {
     const other = await t.user({ label: "adm3", role: "admin" });
     await getDb().execute(sql`update users set disabled_at = now() where id = ${other}`);
     assert.equal(await setUserDisabled(other, target, true), false, "a disabled admin cannot act");
+  });
+});
+
+describe("setUserDisabled when the state already matches", { skip }, () => {
+  it("a no-op changes nothing and does not bump session_version", async () => {
+    const admin = await t.user({ label: "noop-adm", role: "admin" });
+    const target = await t.user({ label: "noop-tgt" });
+
+    assert.equal(await setUserDisabled(admin, target, false), false, "enabling an enabled user");
+    assert.equal((await loadSessionUser(target))?.sessionVersion, 0);
+
+    assert.equal(await setUserDisabled(admin, target, true), true);
+    const off = await loadSessionUser(target);
+    assert.equal(off?.sessionVersion, 1);
+
+    assert.equal(await setUserDisabled(admin, target, true), false, "disabling a disabled user");
+    const again = await loadSessionUser(target);
+    assert.equal(again?.sessionVersion, 1);
+    assert.equal(again?.disabledAt?.getTime(), off?.disabledAt?.getTime(), "disabled_at is not rewritten");
   });
 });
 
