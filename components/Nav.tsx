@@ -37,6 +37,7 @@ const PROGRESS: Destination = { href: "/progress", label: "Progress", icon: "cha
 const MISTAKES: Destination = { href: "/mistakes", label: "Mistakes", icon: "target" };
 const VOCAB: Destination = { href: "/vocab", label: "Vocabulary", icon: "book" };
 const WEEKLY: Destination = { href: "/weekly", label: "Weekly report", icon: "calendar" };
+const ADMIN: Destination = { href: "/admin", label: "Admin", icon: "shield" };
 
 /** What the "More" sheet holds; the More tab is active on any of these. */
 const MORE = [MISTAKES, VOCAB, WEEKLY];
@@ -60,10 +61,11 @@ function isActive(pathname: string, href: string): boolean {
 export default function Nav({
   initialTheme,
   signedIn,
+  isAdmin,
 }: {
   initialTheme: ThemeChoice;
   signedIn: boolean;
-  /** Reserved for the Admin entry, added in the stage that builds /admin. */
+  /** Shows the Admin entry. Cosmetic only: /admin checks the role itself. */
   isAdmin: boolean;
 }) {
   const pathname = usePathname();
@@ -78,7 +80,8 @@ export default function Nav({
 
   if (!signedIn && PUBLIC_PATHS.includes(pathname)) return null;
 
-  const moreActive = MORE.some((item) => isActive(pathname, item.href));
+  const moreItems = isAdmin ? [...MORE, ADMIN] : MORE;
+  const moreActive = moreItems.some((item) => isActive(pathname, item.href));
 
   const link = (item: Destination) => {
     const active = isActive(pathname, item.href);
@@ -135,7 +138,10 @@ export default function Nav({
         <div>
           <p className="nav__group-label">Review</p>
           <ul className="nav__list">
-            {[HISTORY, PROGRESS, MISTAKES, VOCAB, WEEKLY].map(link)}
+            {(isAdmin
+              ? [HISTORY, PROGRESS, MISTAKES, VOCAB, WEEKLY, ADMIN]
+              : [HISTORY, PROGRESS, MISTAKES, VOCAB, WEEKLY]
+            ).map(link)}
           </ul>
         </div>
 
@@ -186,7 +192,7 @@ export default function Nav({
             </button>
           </div>
 
-          <ul className="more-sheet__list">{MORE.map(link)}</ul>
+          <ul className="more-sheet__list">{moreItems.map(link)}</ul>
 
           <div className="more-sheet__section">
             <p className="nav__group-label">Theme</p>
