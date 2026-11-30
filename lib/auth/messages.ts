@@ -78,3 +78,25 @@ export function messageFor(
   }
   return isNoticeCode(value) ? NOTICE_MESSAGES[value] : null;
 }
+
+const ADMIN_ERRORS = {
+  not_found: "That item was not found, or you cannot change it.",
+  invalid_input: "That request was not valid. Check the values and try again.",
+} as const;
+
+const ADMIN_NOTICES = {
+  invite_revoked: "Invite revoked. It can no longer be used.",
+  label_cleared: "Label cleared.",
+  user_disabled: "Account disabled. Any open sessions have ended.",
+  user_enabled: "Account enabled.",
+} as const;
+
+/** Admin page text. Unlike messageFor, an unknown code is always null, error or notice. */
+export function adminMessageFor(
+  kind: "error" | "notice",
+  code: string | undefined,
+): string | null {
+  if (typeof code !== "string" || code === "") return null;
+  const table: Record<string, string> = kind === "error" ? ADMIN_ERRORS : ADMIN_NOTICES;
+  return has(table, code) ? table[code] : null;
+}

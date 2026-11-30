@@ -229,7 +229,7 @@ async function handle(request: Request, log: RequestLog): Promise<Response> {
   }
 
   const allowance = await dbCall("consumeDailyAllowance", () =>
-    consumeDailyAllowance(userId, "evaluate"),
+    consumeDailyAllowance(userId, "evaluate", { role: current.user.role }),
   );
   if (!allowance.allowed) {
     return errorResponse(log, 429, allowance.message, {
