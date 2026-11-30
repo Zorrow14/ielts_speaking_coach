@@ -195,7 +195,7 @@ describe("daily cap", { skip }, () => {
     try {
       // Twenty simultaneous claims against a cap of five.
       const results = await Promise.all(
-        Array.from({ length: 20 }, () => consumeDailyAllowance(user, "question")),
+        Array.from({ length: 20 }, () => consumeDailyAllowance(user, "question", { role: "admin" })),
       );
       const allowed = results.filter((result) => result.allowed).length;
 
@@ -233,9 +233,9 @@ describe("daily cap", { skip }, () => {
     const user = await makeUser("burst");
 
     try {
-      const first = await consumeDailyAllowance(user, "question");
-      const second = await consumeDailyAllowance(user, "question");
-      const third = await consumeDailyAllowance(user, "question");
+      const first = await consumeDailyAllowance(user, "question", { role: "admin" });
+      const second = await consumeDailyAllowance(user, "question", { role: "admin" });
+      const third = await consumeDailyAllowance(user, "question", { role: "admin" });
 
       assert.equal(first.allowed, true);
       assert.equal(second.allowed, true);

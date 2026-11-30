@@ -26,6 +26,7 @@ export async function setUserDisabled(
     where id = ${targetUserId}
       and id <> ${adminId}
       and role <> 'admin'
+      and (disabled_at is not null) <> ${disabled}::boolean
       and exists (
         select 1 from users a
         where a.id = ${adminId} and a.role = 'admin' and a.disabled_at is null
