@@ -711,6 +711,90 @@ export async function listUsersForAdmin(adminId: string, limit?: number): Promis
 - `Nav` shows an "Admin" entry only when `isAdmin` is true.
 - Styles go in `app/styles/pages.css`, inside a layer, using tokens only.
 
+### 11d. Stage 5 contract (settings, export, deletion, privacy, first-run notice)
+
+**db-builder** (`lib/db/`, `tests/db/`):
+
+```ts
+// identity.ts
+export type AccountSummary = {
+  email: string; emailVerified: boolean; role: Role; createdAt: Date;
+  hasPassword: boolean; noticeSeenAt: Date | null;
+  methods: Array<{ provider: Provider; createdAt: Date }>;
+};
+export async function getAccountSummary(userId: string): Promise<AccountSummary | null>;
+export async function getPasswordHash(userId: string): Promise<string | null>;  // change-password only
+
+// account.ts
+export const EXPORTED_TABLES: readonly string[];                      // sql table names included in the export
+export const NOT_EXPORTED: Readonly<Record<string, string>>;          // table name -> reason (rate_buckets, password_reset_tokens, accounts' internal ids if any, ...)
+export type AccountExport = {
+  formatVersion: 1; exportedAt: string;
+  profile: { email: string; emailVerified: boolean; role: Role; createdAt: string;
+             signInMethods: Array<{ provider: Provider; linkedAt: string }> };
+  sessions: object[]; answers: object[]; feedback: object[]; mistakes: object[];
+  vocab: object[]; apiRequests: object[];
+};
+export async function exportAccount(userId: string): Promise<AccountExport | null>;
+// Every statement filters by user_id. Never includes password_hash, token hashes, provider_account_id,
+// session_version, rate_buckets or limit_buckets. Rows are camelCased; user_id is dropped from each row.
+```
+- A db test on `dev`: give a user one row in every user-owned table, delete the account, and expect 0 rows left in every table that has `user_id`, plus no signup tokens for that verified email. A second user's rows must be untouched.
+- An export test: the export contains the user's rows and none of a second user's, and none of the excluded fields.
+
+**auth-builder:**
+- `app/settings/data.ts` (server-only module): `loadSettingsPage(): Promise<SettingsPageData>`. It calls `requirePageUser()` first, then `getAccountSummary` through `dbCall`.
+  `SettingsPageData = { summary: AccountSummary; linkable: Array<"github" | "google"> }`. `linkable` holds the providers that are configured (both env vars set) and not yet linked.
+- `app/settings/actions.ts` (`"use server"`). Each action starts with `requirePageUser()`. Plain `<form action>` and redirects, so it works without JavaScript.
+  - `startLinkAction(form)`. Field `provider`, either `github` or `google`, and it must be in `linkable`. It sets the sealed `link` cookie (`{ userId, provider }`, 10 minutes) and calls `signIn(provider, { redirectTo: "/settings" })`. The `signIn` callback already redirects to `/settings?linked=<p>` or `?link_error=elsewhere|provider_taken`.
+  - `changePasswordAction(form)`. Fields `current`, `password` and `confirm`. Credentials users only; otherwise the result is `invalid_input`.
+    1. Take the three login limits, keyed on the account email and the client IP. When a limit is hit, redirect to `?error=rate_limited`.
+    2. Verify `current` against `getPasswordHash`. A wrong password goes to `?error=password_wrong`.
+    3. Check the password rules and the confirmation, giving `password_rules` or `password_mismatch`.
+    4. Hash and save with `setPassword`, which bumps `sv`.
+    5. Call `signOut({ redirectTo: "/login?error=password_changed" })`.
+  - `deleteAccountAction(form)`. Field `confirmEmail` must equal the account email, compared case-insensitively; otherwise `?error=confirm_mismatch`. Then it calls `deleteAccount`:
+    - `last_admin` goes to `?error=last_admin`;
+    - `AccountDeleteContention` goes to `?error=try_again`;
+    - `deleted` calls `signOut({ redirectTo: "/login?notice=account_deleted" })`.
+  - `dismissNoticeAction()`. It calls `markNoticeSeen`, then redirects back. Use a hidden `returnTo` field, which must be a same-origin path from a fixed list (`/`, `/practice`); anything else goes to `/`.
+- `GET /api/account/export`. It calls `requireUser` first. Each `dbCall` uses `exportAccount`. The response:
+  - `200 application/json`;
+  - `Content-Disposition: attachment; filename="ielts-coach-export-<YYYY-MM-DD>.json"`;
+  - `Cache-Control: no-store`.
+  It is counted against no cap. The log line carries no content.
+- `lib/auth/first-run.ts`: `firstRunNoticeNeeded(userId): Promise<boolean>`. It is true when `noticeSeenAt` is null. A database failure returns false, so the notice never blocks the app.
+- `lib/auth/messages.ts`:
+  - add the notice `account_deleted` ("Your account and all its data were deleted.") to `messageFor`;
+  - add `settingsMessageFor(params: { notice?, error?, linked?, link_error? }): { kind: "error" | "notice"; text: string } | null`. Its codes:
+    - errors: `rate_limited`, `password_wrong`, `password_rules`, `password_mismatch`, `confirm_mismatch`, `last_admin`, `try_again`, `invalid_input`;
+    - link errors: `elsewhere` ("That GitHub/Google account is already linked to a different account here."), `provider_taken` ("You already have a GitHub/Google account linked.");
+    - `linked=github|google`.
+    Anything unknown returns null.
+
+**ui-builder:**
+- `app/settings/page.tsx` has these sections:
+  - **Account:** email, a Verified or Unverified badge, member since.
+  - **Sign-in methods:** each method with the date it was linked. A "Link Google" or "Link GitHub" button is a form per `linkable` entry. A short line explains that a method can only be linked while signed in. Unlinking and adding a password are not offered (section 15).
+  - **Change password:** only when `summary.hasPassword`.
+  - **Your data:** a link to `/api/account/export` ("Download all my data (JSON)").
+  - **Delete account:** explains that deletion is permanent and immediate, with nothing kept. The person types their email to confirm, then presses a danger button. A last admin sees the `last_admin` message.
+  - Links to `/privacy` and `/terms`.
+- `components/FirstRunNotice.tsx` is a server-renderable panel. It says:
+  - "Every score is an AI estimate, not an official IELTS band, and it has not been calibrated against official IELTS examiners."
+  - "Pronunciation is shown only as an indicator, never as a band."
+  It has a "Got it" form posting to `dismissNoticeAction` with `returnTo`. The home page and `app/practice/page.tsx` render it when `firstRunNoticeNeeded(user.id)` is true. It must keep `tests/structure/result-labels.test.ts` passing.
+- `app/privacy/page.tsx` and `app/terms/page.tsx` are public. They start with a "Draft for review" banner, and they make no claim of legal compliance. Their content:
+  - everything in section 6;
+  - emails are sent from the owner's Gmail account;
+  - data is hosted with Neon (database) and Vercel (app);
+  - cookies: the session cookie, the theme cookie, and the short-lived invite and link cookies. There are no analytics and no adverts;
+  - deleted data may survive in database backups for a limited time (the provider's restore window is 6 hours; snapshot branches the owner takes may last longer);
+  - the daily limits, and that the service can be paused or ended;
+  - a contact placeholder, `[Owner: add a contact address]`, for the owner to fill in.
+- `Nav` gets a "Settings" entry for signed-in users.
+- **Single-user copy sweep:** check every page and component for copy that assumes one user or names the owner, such as "my", a hard-coded name, or "your coach" meaning the owner. Fix it in files ui-builder owns; report anything in other files.
+
 ## 12. Env vars (names only; values are set by the owner)
 
 | Name | Stage | Notes |
