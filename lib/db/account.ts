@@ -2,6 +2,7 @@
  * Account deletion and data export (MULTI_USER.md section 6).
  */
 import { asc, eq, getTableColumns, sql } from "drizzle-orm";
+import type { PgColumn, PgTable } from "drizzle-orm/pg-core";
 import { getDb } from "./index";
 import type { Provider, Role } from "./identity";
 import { pgErrorInfo } from "./pg-error";
@@ -123,19 +124,114 @@ export type AccountExport = {
   apiRequests: object[];
 };
 
-/** A table's columns without user_id, which is the exporting user. */
-function withoutUser<T extends { userId: unknown }>(cols: T): Omit<T, "userId"> {
-  const copy: Record<string, unknown> = { ...cols };
-  delete copy.userId;
-  return copy as Omit<T, "userId">;
-}
+/**
+ * The columns each exported table contributes, by property name in
+ * lib/db/schema.ts. An ALLOW-list: a column added to a table later is not
+ * exported until someone adds it here on purpose (and a db test fails until
+ * it is listed here or in EXCLUDED_COLUMNS). The export keys are these names.
+ *
+ * feedback.rawJson is KEPT: it is the only home of content the user sees on
+ * the results page and that no structured column carries (filler_notes,
+ * repetition_notes, grammar sentence counts and error types, pronunciation
+ * issues). It also duplicates the structured fields, which makes the export
+ * larger; dropping it would lose the former, so it stays.
+ */
+export const EXPORTED_COLUMNS: Readonly<Record<string, readonly string[]>> = {
+  users: ["email", "emailVerifiedAt", "role", "createdAt"],
+  accounts: ["provider", "createdAt"],
+  sessions: ["id", "part", "topic", "startedAt"],
+  answers: [
+    "id",
+    "sessionId",
+    "question",
+    "transcript",
+    "durationSec",
+    "wordCount",
+    "retryOfAnswerId",
+    "createdAt",
+  ],
+  feedback: [
+    "id",
+    "answerId",
+    "fluency",
+    "lexical",
+    "grammar",
+    "pronunciationEst",
+    "pronunciationConfidence",
+    "overall",
+    "overallCore",
+    "strengths",
+    "nextSteps",
+    "evidence",
+    "guardrails",
+    "promptVersion",
+    "model",
+    "rawJson",
+    "createdAt",
+  ],
+  mistakes: [
+    "id",
+    "answerId",
+    "category",
+    "original",
+    "correction",
+    "explanation",
+    "createdAt",
+  ],
+  vocab_notebook: [
+    "id",
+    "phrase",
+    "meaning",
+    "example",
+    "sourceAnswerId",
+    "nextReview",
+    "intervalDays",
+    "reviewCount",
+    "createdAt",
+  ],
+  api_requests: ["id", "route", "createdAt"],
+};
 
-/** answers without user_id and client_token (an internal idempotency key, not content). */
-function answerColumns() {
-  const cols = withoutUser(getTableColumns(answers));
-  const copy: Record<string, unknown> = { ...cols };
-  delete copy.clientToken;
-  return copy as Omit<typeof cols, "clientToken">;
+/**
+ * Columns of exported tables that are deliberately left out, with the reason.
+ * EXPORTED_COLUMNS plus this must name every column of each exported table.
+ */
+export const EXCLUDED_COLUMNS: Readonly<
+  Record<string, Readonly<Record<string, string>>>
+> = {
+  users: {
+    id: "Internal key; the profile identifies the account by email.",
+    disabledAt: "Admin state, not the user's content.",
+    passwordHash: "Secret.",
+    sessionVersion: "Internal session-revocation counter.",
+    noticeSeenAt: "Interface state, not content.",
+    inviteId: "Points at a system-owned invite row.",
+  },
+  accounts: {
+    id: "Internal key.",
+    userId: "The exporting user.",
+    providerAccountId: "The provider's identifier for the user; an identifier, not content.",
+  },
+  sessions: { userId: "The exporting user." },
+  answers: {
+    userId: "The exporting user.",
+    clientToken: "Internal idempotency key, not content.",
+  },
+  feedback: { userId: "The exporting user." },
+  mistakes: { userId: "The exporting user." },
+  vocab_notebook: { userId: "The exporting user." },
+  api_requests: { userId: "The exporting user." },
+};
+
+/** Builds a select list of exactly the allow-listed columns of a table. */
+function allowed(table: PgTable, name: string): Record<string, PgColumn> {
+  const all = getTableColumns(table) as Record<string, PgColumn>;
+  const out: Record<string, PgColumn> = {};
+  for (const key of EXPORTED_COLUMNS[name]) {
+    if (!(key in all)) throw new Error(`EXPORTED_COLUMNS: ${name}.${key} is not a column`);
+    out[key] = all[key];
+  }
+  return out;
 }
 
 /** Dates become ISO strings; everything else is already plain JSON. */
@@ -155,8 +251,9 @@ function plain(rows: object[]): object[] {
  * One batch (one transaction on neon-http), so the sections agree with each
  * other. Every statement filters by user_id. Null for an unknown user.
  *
- * Never selected: password_hash, answers.client_token, session_version, accounts.provider_account_id,
- * the token tables, rate_buckets, limit_buckets.
+ * Columns come from EXPORTED_COLUMNS (an allow-list); see EXCLUDED_COLUMNS
+ * for what is left out and why. Never exported: the token tables,
+ * rate_buckets, limit_buckets.
  */
 export async function exportAccount(
   userId: string,
@@ -179,32 +276,32 @@ export async function exportAccount(
         .where(eq(accounts.userId, userId))
         .orderBy(asc(accounts.createdAt), asc(accounts.id)),
       db
-        .select(withoutUser(getTableColumns(sessions)))
+        .select(allowed(sessions, "sessions"))
         .from(sessions)
         .where(eq(sessions.userId, userId))
         .orderBy(asc(sessions.startedAt), asc(sessions.id)),
       db
-        .select(answerColumns())
+        .select(allowed(answers, "answers"))
         .from(answers)
         .where(eq(answers.userId, userId))
         .orderBy(asc(answers.createdAt), asc(answers.id)),
       db
-        .select(withoutUser(getTableColumns(feedback)))
+        .select(allowed(feedback, "feedback"))
         .from(feedback)
         .where(eq(feedback.userId, userId))
         .orderBy(asc(feedback.createdAt), asc(feedback.id)),
       db
-        .select(withoutUser(getTableColumns(mistakes)))
+        .select(allowed(mistakes, "mistakes"))
         .from(mistakes)
         .where(eq(mistakes.userId, userId))
         .orderBy(asc(mistakes.createdAt), asc(mistakes.id)),
       db
-        .select(withoutUser(getTableColumns(vocabNotebook)))
+        .select(allowed(vocabNotebook, "vocab_notebook"))
         .from(vocabNotebook)
         .where(eq(vocabNotebook.userId, userId))
         .orderBy(asc(vocabNotebook.createdAt), asc(vocabNotebook.id)),
       db
-        .select(withoutUser(getTableColumns(apiRequests)))
+        .select(allowed(apiRequests, "api_requests"))
         .from(apiRequests)
         .where(eq(apiRequests.userId, userId))
         .orderBy(asc(apiRequests.createdAt), asc(apiRequests.id)),
