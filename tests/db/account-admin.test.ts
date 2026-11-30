@@ -184,19 +184,35 @@ describe("deleteAccount", { skip }, () => {
     assert.deepEqual(row.rows[0], { created_by: null }, "the invite outlives its creator");
   });
 
-  it("leaves no row anywhere: a row in every user table, delete, count zero", async () => {
-    const userId = await t.user({ label: "everything" });
-    await seedAnswer(userId);
-    await addVocab(userId, { phrase: "x" });
-    await createResetToken(userId, `rt-${randomUUID()}`, new Date(Date.now() + 3_600_000));
-    process.env.BURST_REQUEST_CAP = "1000";
-    // api_requests + rate_buckets; the role is a parameter, so the shared global counters stay untouched.
-    await consumeDailyAllowance(userId, "question", { role: "admin" });
-    delete process.env.BURST_REQUEST_CAP;
-    await getDb().execute(sql`
-      insert into accounts (user_id, provider, provider_account_id)
-      values (${userId}, 'github', ${`gh-${randomUUID()}`})
-    `);
+  it("leaves no row anywhere: a row in every user table (two users), delete one, count zero; the other is untouched", async () => {
+    const email = `ev-${randomUUID()}@example.test`;
+    const userId = await t.user({ label: "everything", email, verified: true });
+    const otherId = await t.user({ label: "bystander", verified: true });
+    const invite = await t.invite();
+
+    const fill = async (id: string, withEmail?: string) => {
+      await seedAnswer(id);
+      await addVocab(id, { phrase: "x" });
+      await createResetToken(id, `rt-${randomUUID()}`, new Date(Date.now() + 3_600_000));
+      process.env.BURST_REQUEST_CAP = "1000";
+      // api_requests + rate_buckets; the role is a parameter, so the shared global counters stay untouched.
+      await consumeDailyAllowance(id, "question", { role: "admin" });
+      delete process.env.BURST_REQUEST_CAP;
+      await getDb().execute(sql`
+        insert into accounts (user_id, provider, provider_account_id)
+        values (${id}, 'github', ${`gh-${randomUUID()}`})
+      `);
+      if (withEmail) {
+        await createSignupToken({
+          tokenHash: `st-${randomUUID()}`,
+          email: withEmail,
+          inviteId: invite.id,
+          expiresAt: new Date(Date.now() + 3_600_000),
+        });
+      }
+    };
+    await fill(userId, email);
+    await fill(otherId);
 
     // Every table with a user_id column, discovered from the schema itself.
     const tables = (Object.values(schema) as unknown[])
@@ -205,26 +221,38 @@ describe("deleteAccount", { skip }, () => {
       .filter((cfg) => cfg.columns.some((c) => c.name === "user_id"));
     assert.ok(tables.length >= 9, `found only ${tables.length} user tables`);
 
-    const countAll = async () => {
+    const countAll = async (id: string) => {
       let total = 0;
       const perTable: Record<string, number> = {};
       for (const cfg of tables) {
         const r = await getDb().execute(
-          sql.raw(`select count(*)::int n from "${cfg.name}" where user_id = '${userId}'`),
+          sql.raw(`select count(*)::int n from "${cfg.name}" where user_id = '${id}'`),
         );
         perTable[cfg.name] = Number((r.rows[0] as { n: number }).n);
         total += perTable[cfg.name];
       }
       return { total, perTable };
     };
-    const before = await countAll();
+    const tokens = async () =>
+      Number(
+        (
+          (await getDb().execute(sql`select count(*)::int n from signup_tokens where lower(email) = ${email}`))
+            .rows[0] as { n: number }
+        ).n,
+      );
+    const before = await countAll(userId);
+    const otherBefore = await countAll(otherId);
     for (const cfg of tables) {
       assert.ok(before.perTable[cfg.name] > 0, `the test must put a row in ${cfg.name}`);
+      assert.ok(otherBefore.perTable[cfg.name] > 0, `the bystander needs a row in ${cfg.name}`);
     }
+    assert.equal(await tokens(), 1);
 
     assert.equal(await deleteAccount(userId), "deleted");
-    const after = await countAll();
+    const after = await countAll(userId);
     assert.equal(after.total, 0, JSON.stringify(after.perTable));
+    assert.equal(await tokens(), 0, "the pending sign-up for the verified email is gone");
+    assert.deepEqual(await countAll(otherId), otherBefore, "the other user is untouched");
   });
 });
 
