@@ -70,7 +70,9 @@ export default async function LoginPage({
       </div>
 
       <p className="login__note muted">
-        A private practice app. You need an invite to create an account.
+        A private practice app. You need an invite to create an account. Read
+        the <Link href="/privacy">privacy</Link> and{" "}
+        <Link href="/terms">terms</Link> drafts.
       </p>
     </AuthCard>
   );

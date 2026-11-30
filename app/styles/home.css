@@ -272,6 +272,11 @@
     font-size: var(--text-xs);
   }
 
+  .login__note a {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
   .login__footnote {
     max-width: 26rem;
     text-align: center;
