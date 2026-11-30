@@ -32,8 +32,10 @@
  * sidebar row is a fixed-px height (44px tap targets). At a 14px default,
  * 38rem is only 532px while an admin's sidebar needs about 581px, so rem alone
  * would clip. Requiring the larger of the two keeps the sidebar only where it
- * fits. The tightening bands below keep their rem upper bounds but share the
- * same lower bounds. Including the ones in components.css (.dialog--sheet) and practice.css
+ * fits. The tightening bands below apply when EITHER unit says the
+ * window is short (max-height: 48rem OR 768px; 44rem OR 704px), each combined
+ * with the full sidebar condition, so a 14px default cannot leave a
+ * band starting too low. Including the ones in components.css (.dialog--sheet) and practice.css
  * (the recorder dock). Change them together.
  *
  * Both navs are rendered by components/Nav.tsx; CSS shows exactly one, so the
@@ -341,7 +343,8 @@
   /* Placed after the base nav rules on purpose: at equal specificity the
      later rule wins, so these must come last to tighten anything. */
   /* Short windows, e.g. a laptop with the browser's toolbars showing. */
-  @media (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px) and (max-height: 48rem) {
+  @media (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px) and (max-height: 48rem),
+    (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px) and (max-height: 768px) {
     .nav__sidebar {
       gap: var(--space-3);
       padding-block: var(--space-4);
@@ -359,7 +362,8 @@
 
   /* Very short: drop the section label, which is the one purely
      decorative row, rather than clip a real destination. */
-  @media (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px) and (max-height: 44rem) {
+  @media (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px) and (max-height: 44rem),
+    (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px) and (max-height: 704px) {
     .nav__group-label {
       display: none;
     }

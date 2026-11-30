@@ -54,7 +54,8 @@ export default function PrivacyPage() {
             only. The daily limits do not count from it: they use separate
             per-user counters, plus shared counters. The shared and sign-in
             counters hold only keyed hashes of your IP address and email, never
-            the raw values, and are pruned automatically.
+            the raw values, and are pruned automatically. The data export
+            limit uses a keyed hash of your account id.
           </li>
           <li>
             If you use a password, only a scrypt hash of it. The password itself
@@ -173,6 +174,16 @@ export default function PrivacyPage() {
           <li>
             A pending sign-up link for an unverified email address may remain
             for up to 24 hours after deletion, until it expires.
+          </li>
+          <li>
+            The shared and sign-in counter rows (keyed hashes and counts only),
+            which are pruned automatically within about two of their time
+            windows.
+          </li>
+          <li>
+            The invite you used, which stays with its use count and the
+            admin&apos;s label (which might name you) until the admin clears
+            the label or the invite is removed.
           </li>
           <li>
             Google, for whatever it received when your audio was marked (see
