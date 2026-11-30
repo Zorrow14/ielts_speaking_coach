@@ -637,6 +637,80 @@ None of these is confirmed, because each needs a real browser, a real deployment
 - The auth pages have never been rendered at 360, 390, 768 and 1280px in either theme.
 - `__Host-` cookies do not work on `http://localhost` in Safari (they need `Secure`), so the invite flow cannot be tried there.
 
+### 11c. Stage 4 contract (limits and admin)
+
+Written before Stage 4 starts. The owner approved Stage 3 on 30 Nov 2026 and asked for Stages 4 to 6 to run without stopping, so nothing here waits for a separate approval.
+
+**db-builder** (`lib/rate-limit.ts`, `lib/db/admin.ts`, `tests/db/`):
+
+```ts
+// lib/rate-limit.ts
+export function userDailyEvalCap(): number;      // USER_DAILY_EVAL_CAP, default 10
+export function globalDailyEvalCap(): number;    // GLOBAL_DAILY_EVAL_CAP, default 60
+export function globalDailyRequestCap(): number; // GLOBAL_DAILY_REQUEST_CAP, default 150
+export type CapLimit = "daily" | "evaluations" | "burst" | "global";
+export type CapResult =
+  | { allowed: true; used: number; cap: number }
+  | { allowed: false; used: number; cap: number; message: string; limit: CapLimit };
+export async function consumeDailyAllowance(
+  userId: string, route: QuotaRoute, opts?: { role?: "user" | "admin" },  // role defaults to "user"
+): Promise<CapResult>;
+// Order (section 5): per-user day -> per-user evaluations (non-admin, evaluate only) -> burst
+//   -> global evaluations (non-admin, evaluate only) -> global requests (non-admin).
+// A refusal refunds every unit taken earlier in the same call. Each window start is computed ONCE
+// per call (one `select now()`-derived literal, or computed in JS from one Date) and passed to both
+// the consume and the refund, so a refusal across midnight cannot refund the next window.
+// Global counters use limit_buckets scopes `global_evaluations` / `global_requests` with key_hash
+// "all" (a constant, not personal data). Admin requests never touch the global or evaluation counters.
+// Messages (exact text):
+//   evaluations: `You've used today's ${cap} marked answers. The limit resets at midnight UTC.`
+//   global:      "Today's shared limit has been reached. Please try again tomorrow."
+//   daily and burst: unchanged.
+
+// lib/db/admin.ts
+export type AdminUserRow = {
+  id: string; email: string; emailVerified: boolean; role: "user" | "admin";
+  createdAt: Date; lastActiveAt: Date | null; providers: Array<"github" | "google" | "credentials">;
+  disabledAt: Date | null;
+};
+export async function countUsers(adminId: string): Promise<number>;                // 0 for a non-admin actor
+export async function listUsersForAdmin(adminId: string, limit?: number): Promise<AdminUserRow[]>; // [] for a non-admin actor, default limit 500
+// lastActiveAt = greatest(max(sessions.started_at), max(api_requests.created_at)), computed in SQL.
+// Neither function names answers, feedback, mistakes or vocab_notebook.
+```
+
+(`countUsers` and `listUsersForAdmin` take `adminId` and check it in SQL, like the invite functions. That replaces the argument-free signatures in section 11.)
+
+**auth-builder:**
+- The three Gemini routes (`/api/question`, `/api/evaluate`, `/api/model-answer`) pass `{ role: user.role }` from `requireUser` to `consumeDailyAllowance`. `requireUser` stays the first await in each handler, so maintenance and disabled refusals happen before any cap or Gemini call. A refusal replies 429 with `errorKind: "quota_<limit>"`, as today.
+- `app/admin/data.ts` (server-only, not a server action file):
+  ```ts
+  export type AdminPageData = { admin: CurrentUser; userCount: number; users: AdminUserRow[]; invites: InviteRow[] };
+  export async function loadAdminPage(): Promise<AdminPageData>; // requireAdminPage() first; every query through dbCall
+  ```
+- `app/admin/actions.ts` (`"use server"`). Every action calls the admin helper first and re-checks the actor in SQL through the db function.
+  ```ts
+  export type CreateInviteState =
+    | { status: "idle" }
+    | { status: "created"; code: string; maxUses: number; expiresAt: string; label: string | null }
+    | { status: "error"; message: string };
+  export async function createInviteAction(prev: CreateInviteState, form: FormData): Promise<CreateInviteState>;
+  //   fields: maxUses (int 1..50, default 1), expiresInDays (int 1..30, default 7), label (optional, trimmed, <= 60 chars)
+  //   The code goes back ONLY in this return value: never in a URL, a cookie, a log or the database.
+  export async function revokeInviteAction(form: FormData): Promise<void>;       // field inviteId; redirect /admin?notice=invite_revoked | ?error=not_found
+  export async function clearInviteLabelAction(form: FormData): Promise<void>;   // field inviteId; /admin?notice=label_cleared | ?error=not_found
+  export async function setUserDisabledAction(form: FormData): Promise<void>;    // fields userId, disabled ("1" | "0"); /admin?notice=user_disabled|user_enabled | ?error=not_found
+  ```
+- `lib/auth/messages.ts` gains `adminMessageFor(kind: "error" | "notice", code: string | undefined): string | null`, with notices `invite_revoked`, `label_cleared`, `user_disabled`, `user_enabled` and errors `not_found`, `invalid_input`. Unknown codes return null.
+
+**ui-builder:**
+- `app/admin/page.tsx`: calls `loadAdminPage()`, renders the notice or error through `adminMessageFor`, the user count, the invite list and the user list. A non-admin never reaches it (the helper redirects).
+- `components/InviteCreateForm.tsx` (client): `useActionState(createInviteAction, { status: "idle" })`. It shows the code once, with a copy button and the words "This code is shown once. Copy it now." The code lives only in component state.
+- Disable, enable, revoke and clear-label are plain `<form action>` buttons. Disable asks for confirmation with a native `<dialog>`, or the button text says exactly what happens. An admin row shows no disable button.
+- The invite status and the user's disabled and verified state are shown as text badges, never by colour alone.
+- `Nav` shows an "Admin" entry only when `isAdmin` is true.
+- Styles go in `app/styles/pages.css`, inside a layer, using tokens only.
+
 ## 12. Env vars (names only; values are set by the owner)
 
 | Name | Stage | Notes |
