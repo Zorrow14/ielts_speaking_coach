@@ -689,6 +689,30 @@
   }
 
   /* =====================================================================
+     Divider: a rule with a word in the middle ("or"). Border tokens only;
+     the word is real text, so the separation is not carried by the line.
+     ===================================================================== */
+
+  .divider {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    color: var(--color-text-muted);
+    font-size: var(--text-sm);
+  }
+
+  .divider::before,
+  .divider::after {
+    content: "";
+    flex: 1;
+    border-top: var(--border-width) solid var(--color-border);
+  }
+
+  .divider__text {
+    flex: none;
+  }
+
+  /* =====================================================================
      Messages: alert (something went wrong), notice (good to know), toast
      ===================================================================== */
 

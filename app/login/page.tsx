@@ -1,53 +1,77 @@
-import { signIn } from "@/auth";
+import Link from "next/link";
+import AuthCard from "@/components/AuthCard";
+import AuthMessages from "@/components/AuthMessages";
 import Icon from "@/components/Icon";
+import ProviderButtons from "@/components/ProviderButtons";
+import { redirectIfSignedIn } from "@/lib/auth/page-state";
+import { signInWithPassword, signInWithProvider } from "./actions";
 
 /**
- * Sign-in. Exam-quiet: one card on ruled paper, one action.
- *
- * Behaviour is unchanged from before the redesign - one server action that
- * hands off to GitHub, with ALLOWED_EMAILS deciding who gets in on the way
- * back (auth.ts). Only the presentation moved.
+ * Sign-in. Exam-quiet: one card on ruled paper. Every form posts to a server
+ * action and answers with a redirect carrying ?error= or ?notice=, which is
+ * rendered only through messageFor(), so it all works without JavaScript.
  */
-export default function LoginPage() {
+export default async function LoginPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ error?: string | string[]; notice?: string | string[] }>;
+}) {
+  await redirectIfSignedIn();
+  const { error, notice } = await searchParams;
+
   return (
-    <main className="login">
-      <section className="card login__card" aria-labelledby="login-title">
-        <div className="login__mark" aria-hidden="true">
-          <Icon name="brand" />
+    <AuthCard
+      id="login-title"
+      title="Speaking Coach"
+      lede="Answer Parts 1, 2 and 3 out loud. Each answer is transcribed and marked against the four speaking criteria, with your own words quoted as evidence."
+    >
+      <AuthMessages error={error} notice={notice} />
+
+      <ProviderButtons action={signInWithProvider} />
+
+      <div className="divider" role="separator">
+        <span className="divider__text">or</span>
+      </div>
+
+      <form action={signInWithPassword} className="auth-form">
+        <div className="field">
+          <label htmlFor="login-email">Email</label>
+          <input
+            id="login-email"
+            name="email"
+            type="email"
+            autoComplete="email"
+            required
+          />
         </div>
-
-        <div className="login__heading">
-          <p className="eyebrow">IELTS Speaking practice</p>
-          <h1 id="login-title">Speaking Coach</h1>
+        <div className="field">
+          <label htmlFor="login-password">Password</label>
+          <input
+            id="login-password"
+            name="password"
+            type="password"
+            autoComplete="current-password"
+            required
+          />
         </div>
+        <button type="submit" className="button button--large button--block">
+          Sign in
+          <Icon name="arrowRight" />
+        </button>
+      </form>
 
-        <p className="login__lede">
-          Answer Parts 1, 2 and 3 out loud. Each answer is transcribed and
-          marked against the four speaking criteria, with your own words
-          quoted as evidence.
-        </p>
+      <div className="auth-links">
+        <Link className="button button--ghost" href="/reset">
+          Forgot your password?
+        </Link>
+        <Link className="button button--ghost" href="/signup">
+          Have an invite? Create an account
+        </Link>
+      </div>
 
-        <form
-          action={async () => {
-            "use server";
-            await signIn("github", { redirectTo: "/" });
-          }}
-        >
-          <button type="submit" className="button button--large button--block">
-            Sign in with GitHub
-            <Icon name="arrowRight" />
-          </button>
-        </form>
-
-        <p className="login__note muted">
-          A private practice app. Only accounts on the allow list can sign in.
-        </p>
-      </section>
-
-      <p className="login__footnote muted">
-        Scores are AI estimates, not official IELTS bands. Not affiliated with
-        IELTS, the British Council, IDP or Cambridge.
+      <p className="login__note muted">
+        A private practice app. You need an invite to create an account.
       </p>
-    </main>
+    </AuthCard>
   );
 }
