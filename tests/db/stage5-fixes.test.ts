@@ -50,22 +50,45 @@ describe("exportAccount columns", { skip }, () => {
   it("exports exactly the allow-listed keys per table", async () => {
     const a = await t.user({ verified: true });
     await seedAnswer(a);
+    const db = getDb();
+    await db.execute(sql`insert into accounts (user_id, provider, provider_account_id)
+      values (${a}::uuid, 'github', ${`t-${randomUUID()}`})`);
+    await db.execute(sql`insert into vocab_notebook (user_id, phrase) values (${a}::uuid, 'test phrase')`);
+    await db.execute(sql`insert into api_requests (user_id, route) values (${a}::uuid, 'question')`);
     const out = await exportAccount(a);
     assert.ok(out);
     const sections: Array<[string, object[]]> = [
+      ["accounts", out.profile.signInMethods],
       ["sessions", out.sessions],
       ["answers", out.answers],
       ["feedback", out.feedback],
       ["mistakes", out.mistakes],
+      ["vocab_notebook", out.vocab],
       ["api_requests", out.apiRequests],
     ];
     for (const [name, rows] of sections) {
-      if (name === "api_requests") continue; // none seeded; shape checked below
       assert.ok(rows.length > 0, `${name} seeded`);
+      if (name === "accounts") {
+        // signInMethods renames provider/createdAt to provider/linkedAt.
+        for (const row of rows) assert.deepEqual(Object.keys(row).sort(), ["linkedAt", "provider"]);
+        assert.deepEqual([...EXPORTED_COLUMNS.accounts].sort(), ["createdAt", "provider"]);
+        continue;
+      }
       for (const row of rows) {
         assert.deepEqual(Object.keys(row).sort(), [...EXPORTED_COLUMNS[name]].sort(), name);
       }
     }
+    // Profile: allow-listed columns map to exactly these keys; emailVerified
+    // is derived from emailVerifiedAt.
+    assert.deepEqual(
+      Object.keys(out.profile).sort(),
+      ["createdAt", "email", "emailVerified", "role", "signInMethods"],
+    );
+    assert.deepEqual(
+      [...EXPORTED_COLUMNS.users].sort(),
+      ["createdAt", "email", "emailVerifiedAt", "role"],
+    );
+    assert.equal(out.profile.emailVerified, true);
   });
 });
 

@@ -262,16 +262,11 @@ export async function exportAccount(
   const [profileRows, methodRows, sessionRows, answerRows, feedbackRows, mistakeRows, vocabRows, requestRows] =
     await db.batch([
       db
-        .select({
-          email: users.email,
-          emailVerifiedAt: users.emailVerifiedAt,
-          role: users.role,
-          createdAt: users.createdAt,
-        })
+        .select(allowed(users, "users"))
         .from(users)
         .where(eq(users.id, userId)),
       db
-        .select({ provider: accounts.provider, createdAt: accounts.createdAt })
+        .select(allowed(accounts, "accounts"))
         .from(accounts)
         .where(eq(accounts.userId, userId))
         .orderBy(asc(accounts.createdAt), asc(accounts.id)),
@@ -307,18 +302,25 @@ export async function exportAccount(
         .orderBy(asc(apiRequests.createdAt), asc(apiRequests.id)),
     ]);
 
-  const profile = profileRows[0];
+  // The selects are typed loosely (they are built from the allow-list), so the
+  // profile and sign-in rows are narrowed here.
+  const profile = profileRows[0] as unknown as
+    | { email: string; emailVerifiedAt: Date | null; role: Role; createdAt: Date }
+    | undefined;
   if (!profile) return null;
+  const methods = methodRows as unknown as Array<{ provider: Provider; createdAt: Date }>;
   return {
     formatVersion: 1,
     exportedAt: new Date().toISOString(),
     profile: {
       email: profile.email,
+      // Derived: the allow-list exports the timestamp column
+      // (users.emailVerifiedAt); the file shows only whether it is set.
       emailVerified: profile.emailVerifiedAt !== null,
       role: profile.role,
       createdAt: profile.createdAt.toISOString(),
-      signInMethods: methodRows.map((m) => ({
-        provider: m.provider as Provider,
+      signInMethods: methods.map((m) => ({
+        provider: m.provider,
         linkedAt: m.createdAt.toISOString(),
       })),
     },
