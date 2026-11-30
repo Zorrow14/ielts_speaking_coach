@@ -1,6 +1,6 @@
 # Multi-user design
 
-**Status: design approved by the owner on 30 Nov 2026 (items A–F approved). Stage 2 (schema and identity) is built on branch `multi-user` and migration `0008_public_firedrake` is applied to the Neon `dev` branch only (`db:check` 9/9). It is awaiting the owner's approval. Production is untouched: it is still at 8/8 (`0000`–`0007`), and nothing has been merged or deployed.** **Stage 3 (authentication) is built on `multi-user` and awaits the owner's approval; production is still untouched (8/8) and nothing is merged or deployed.** Stage 3 covers `auth.ts`, the sign-in decision, sessions, sign-up, verify and reset, the login and sign-up pages, and the email sender. Gate on 30 Nov 2026, run by the orchestrator: lint, typecheck and `npm run build` clean; 714/714 offline tests (`DATABASE_URL` empty); 791/791 against `dev` with 0 skipped; `db:check` on `dev` 9/9. A Stage 3 security review found no blockers and no highs, and its medium and low findings are fixed (commits `431d64a`, `ebc3847`, `8e25342`, `7a729e1`). **Stage 4 (limits and admin) is built on `multi-user` (commits up to `a6e6a36`); the owner asked for Stages 4 to 6 to run without stopping for approval in between, and will do the manual production steps after Stage 6.** Gate on `a6e6a36`, run by the orchestrator on 30 Nov 2026: lint, typecheck and `npm run build` clean; 767/767 offline tests (`DATABASE_URL` empty); 863/863 against `dev` with 0 skipped. Stage 4 adds no migration: `dev` is still 9/9, production is untouched at 8/8, and nothing is merged or deployed. A Stage 4 security review found no blockers and no highs; its one medium and nine lows are fixed except one low carried forward (section 11c). A re-review of those fixes was still running when this was written, so its result is not claimed. **Not verified: the admin page has never rendered in a browser, copy-to-clipboard and `useActionState` have not run against the real action, and the caps have not been exercised through the real routes with a signed-in session.** Stage 5 onwards (settings, export, deletion, privacy pages) is not described as built here; where this file describes those, read "will". Two security reviews are incorporated:
+**Status: design approved by the owner on 30 Nov 2026 (items A–F approved). Stages 2 to 6 are built on branch `multi-user`; Stage 6 is the rollout plan in `DEPLOY.md` section 9, written and not executed. Migration `0008_public_firedrake` is applied to the Neon `dev` branch only (`db:check` 9/9). Production is untouched: it is still at 8/8 (`0000`–`0007`), and nothing has been merged or deployed.** The owner asked for Stages 4 to 6 to run without stopping for approval, and will do the manual production steps afterwards. Gate on `b0a9017`, run by the orchestrator on 30 Nov 2026: lint, typecheck and `npm run build` clean; 855/855 offline tests (`DATABASE_URL` empty); 959/959 against `dev`, 0 failed. No migration was added after `0008`. Security reviews: Stage 3 and Stage 4 each found no blockers and no highs, and their mediums and lows are fixed (Stage 4 carried lows are done in Stage 5). The Stage 5 review found no blockers and no highs and four mediums (export size, export unlimited, privacy draft silent on Gemini terms, the `DEPLOY.md` step 8 rollback contradiction), plus lows; all are fixed. A re-review of the Stage 5 fixes: RESULT_PENDING. **Not verified: no signed-in page (Settings, admin, home with the notice, practice) has been rendered at any width or theme; the sidebar height threshold is arithmetic, not measured; the OAuth link round trip, the export download in a browser, delete then sign-out, change password end to end, the first real Gmail send, and the caps through the real routes have not been run live; plus the Stage 3 list in section 11b.** Two security reviews of the design are incorporated:
 - revision 2 addressed the first review's 1 blocker and 3 high findings;
 - revision 3 addresses the second review's 1 blocker (a session revived through Auth.js's public update trigger) and its medium and low findings.
 
@@ -435,7 +435,7 @@ New tests, by stage:
   - parallel requests at the last global slot;
   - disabled within one request;
   - `USERS_ENABLED`.
-- **Stage 5:**
+- **Stage 5 (done):**
   - deletion coverage (schema-enumerated, plus the `dev` row-count test);
   - export coverage;
   - the first-run notice wording.
@@ -811,6 +811,21 @@ export async function exportAccount(userId: string): Promise<AccountExport | nul
 - `Nav` gets a "Settings" entry for signed-in users.
 - **Single-user copy sweep:** check every page and component for copy that assumes one user or names the owner, such as "my", a hard-coded name, or "your coach" meaning the owner. Fix it in files ui-builder owns; report anything in other files.
 
+## 11e. Stage 5 as built: deviations
+
+Where the code differs from section 11d, the code is right and this list says how.
+
+- **Export is streamed.** `GET /api/account/export` sends compact JSON through `lib/auth/export-stream.ts` rather than building one large string. It has a per-user limit, `export_user`, 5 an hour, kept in `limit_buckets`.
+- **Export works during maintenance** (`USERS_ENABLED=0`): the route calls `requireUser(log, { allowMaintenance: true })`, and it is the only caller of that option. Disabled and ended accounts are still refused. This is a deliberate choice.
+- **Explicit column allow-lists** in `lib/db/account.ts`: `EXPORTED_COLUMNS` and `EXCLUDED_COLUMNS` (with `EXPORTED_TABLES` and `NOT_EXPORTED`). A new column is not exported until it is listed, and a test fails until it is classified. `feedback.rawJson` is kept, because the filler and repetition notes, grammar counts and pronunciation issues live only there. `answers.clientToken` is excluded.
+- **Change password order:** rules, then login limits (a budget shared with `/login`), then verify the current password, then `setPasswordIfUnchanged`, then sign out everywhere. Section 11d put limits before rules; the built order is intentional, so that rules give no oracle on the current password and a typo spends no login attempt. `setPasswordIfUnchanged` is one statement: it bumps `sv`, deletes outstanding reset tokens, and a concurrent change gives `try_again` with no sign-out.
+- **First-run notice** (`components/FirstRunNotice.tsx`, on home and `/practice`) is dismissed through `users.notice_seen_at`, read by one query, `getNoticeSeenAt`.
+- **`loadSettingsPage`** redirects to `/auth/end?reason=ended` if the account vanished.
+- **Interfaces added** beyond section 11: in `lib/db/identity.ts`, `getAccountSummary`, `getPasswordHash`, `setPasswordIfUnchanged` and `getNoticeSeenAt`; in `lib/db/account.ts`, `exportAccount`, `EXPORTED_COLUMNS`, `EXCLUDED_COLUMNS`. Files: `app/settings/{page.tsx,data.ts,actions.ts}`, `app/api/account/export/route.ts`, `lib/auth/{settings-forms,first-run,export-stream}.ts`, and `settingsMessageFor` and `account_deleted` in `lib/auth/messages.ts`.
+- **`/privacy` and `/terms`** are public drafts marked "Draft for review". They hold owner placeholders for the contact address and for what Google's Gemini plan terms allow. **Do not invite anyone until the second is filled in.**
+- **Navigation:** the sidebar now needs the window at least 48rem wide, 38rem tall and 608px tall (rem and px both). The 38rem and 608px figures are arithmetic from the CSS, not measured.
+- **Recorded, not built:** showing which GitHub or Google account was linked (needs a migration); requiring the current password to delete.
+
 ## 12. Env vars (names only; values are set by the owner)
 
 | Name | Stage | Notes |
@@ -823,6 +838,7 @@ export async function exportAccount(userId: string): Promise<AccountExport | nul
 | `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET` | 3 | Google OAuth client |
 | `APP_BASE_URL` | 3 | absolute base for links in emails; must be https in production or no link is sent |
 | `GMAIL_USER`, `GMAIL_APP_PASSWORD` | 3 | Gmail SMTP through the built-in sender. The app password needs 2-Step Verification. Both must be set, or email is unavailable. |
+| (Stage 5) | 5 | No new env vars. The export limit (`export_user`, 5 an hour) is a constant, not a variable. |
 | `ALLOWED_GITHUB_IDS`, `ALLOWED_EMAILS` | 3 | **retired**. No code on `multi-user` reads them and they are removed from `.env.example`. `main` still reads them, so leave them set in Vercel until Stage 3 merges, then delete them. |
 
 ## 13. Ownership changes from `.claude/agents/`
@@ -854,3 +870,5 @@ ui-builder keeps all markup and styles in those folders.
 - Changing your email.
 - A per-user time zone. `APP_TIME_ZONE` stays Kuala Lumpur for everyone, which drives "today" and the streak.
 - Guest mode.
+- Showing which GitHub or Google account was linked. It needs a stored display handle, which is a migration.
+- Re-entering the password to delete an account. Typing the email guards against a mistake, not against someone holding the session.

@@ -434,7 +434,7 @@ the whole production branch for one row.
 
 ---
 
-## 9. Multi-user rollout (Stages 2 to 5)
+## 9. Multi-user rollout (Stages 2 to 6)
 
 **Status: written down, not run.** Nothing in this section has been executed
 against production. Production is still on `main`, 8/8 migrations
@@ -747,7 +747,8 @@ dashboard is a trap.
    answer is refused with "You've used today's 10 marked answers" wording, then
    unset it and redeploy.
 6. **Settings → Download all my data (JSON).** Check the file downloads and
-   holds this account's rows only.
+   holds this account's rows only. Export is limited to 5 an hour per account,
+   so do not repeat it more than that while testing.
 7. **Before deleting, note the account's user id.** The admin page does not show
    ids, so look it up in the Neon SQL editor (branch `production`):
 
@@ -802,22 +803,28 @@ In order of severity. Remember that each variable change needs a redeploy.
    Everyone except admins sees the maintenance state; you keep working. Delete
    the variable and redeploy to reopen.
 3. **Stop one person:** /admin → **Disable and sign out** (their data is kept).
-4. **Revert code:** revert the merge commit on `main` (a new commit, not a
-   force push) and let it deploy, or Vercel → Deployments → a good build →
-   **Promote to Production**. The migrations **stay**: `0008` is additive, so
-   code from just before it keeps running against the 9/9 schema.
+4. **Revert code (prefer re-promoting):** Vercel → Deployments → an earlier
+   production deployment built from Stage 3 or later → **Promote to
+   Production**. Promoting does not rebuild, so it bypasses the schema gate;
+   that is fine here, because the schema only moves forward and `0008` is
+   additive. **Do not revert the merge commit on its own.** That puts
+   pre-Stage-3 code back (see the warning below). Revert the merge commit only
+   together with restoring the snapshot branch from step 1 (item 5), accepting
+   the loss of everything written since.
 5. **Last resort, restore data:** Neon → Branches → `production` → **Restore**
    from `before-0008-multi-user` (or a point in time, only within the 6-hour
    window). This discards everything written since, including other people's
    accounts. See section 6.
 
 **Do not roll back to the `main` that predates Stage 3 as your first move**
-(`MULTI_USER.md` section 14, approval item E). After step 3, your own sign-in
-depends on your `accounts` row, while the old `main` looks users up by email,
-and the unique email index it relied on is gone, so it can silently create a
-second, empty `users` row for you the next time anyone signs in. If you must go
-back to that code, do it only together with a snapshot restore (item 5), so the
-database and the code agree, and re-check `npm run db:check` afterwards.
+(`MULTI_USER.md` section 14, approval item E). That code's `ensureUser` finds a
+user with `where lower(email) = ... limit 1`. After `0008` the unique email
+index is gone and unverified duplicate emails are allowed, so your sign-in
+**may bind to another user's row**, and your answers be written into it. It is
+not only a risk of a second empty row. The kill switches (steps 1 and 2) are
+the first rollback. If you must go back to that code, do it only together with
+a snapshot restore (item 5), so the database and the code agree, and re-check
+`npm run db:check` afterwards.
 
 ### What only the owner can do (cannot be coded)
 
@@ -842,6 +849,10 @@ Nothing here is checked by a test or a script.
   drafts with a "Draft for review" banner and make no claim of legal
   compliance. Edit them to match what you actually do, and **replace the
   `[Owner: add a contact address]` placeholder** with a real contact address.
+- **Fill in the privacy page's Gemini-terms placeholder before step 7.** The
+  `/privacy` draft has an owner placeholder for what Google's Gemini plan terms
+  allow (see "Gemini plan and data use" above). **Do not invite anyone until it
+  is filled in.**
 - **Choose the caps** (step 5), and the Gemini free-tier daily requests figure
   that `GLOBAL_DAILY_REQUEST_CAP` must stay under.
 - **Decide when to publish the Google consent screen** (step 4): keep it in
@@ -883,3 +894,11 @@ From Stages 4 and 5:
   entries) is arithmetic, not a measurement. Measure it signed in as an admin
   at the narrowest window that still shows the sidebar, and check that sign-out
   is not clipped.
+- Also from Stage 5, none run live: change password end to end (including that
+  other sessions are signed out), and the export download in a browser.
+- The sidebar threshold with the browser's default font size set to 14px as well
+  as 16px. The media queries use both rem and px (38rem and 608px) because rem
+  follows the browser's font setting while the row heights are fixed px. Check
+  that sign-out is not clipped and the bottom bar takes over below the limit.
+- No signed-in page (Settings, admin, home with the first-run notice, practice)
+  has been rendered at any width or theme.
