@@ -7,7 +7,7 @@
  *
  * redirect() works by throwing, so it is always called OUTSIDE any try block.
  */
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { signIn } from "@/auth";
 import { formString, oneOf, outcome } from "@/lib/auth/forms";
 import { classifyLoginError } from "@/lib/auth/login-errors";
@@ -22,8 +22,18 @@ export async function signInWithProvider(formData: FormData): Promise<void> {
     redirect(outcome(new RequestLog("/login", "POST"), "/login?error=credentials"));
   }
   // Starts the OAuth round trip; a brand-new identity is decided in the
-  // signIn callback (invite, mode), not here.
-  await signIn(provider, { redirectTo: "/" });
+  // signIn callback (invite, mode), not here. signIn() redirects to the
+  // provider by throwing a Next navigation error, which must pass through:
+  // unstable_rethrow rethrows those and returns for anything else.
+  let failed = false;
+  try {
+    await signIn(provider, { redirectTo: "/" });
+  } catch (error) {
+    unstable_rethrow(error);
+    logAuthFailure("auth_login_provider_failed", error);
+    failed = true;
+  }
+  if (failed) redirect(outcome(new RequestLog("/login", "POST"), "/login?error=unavailable"));
 }
 
 export async function signInWithPassword(formData: FormData): Promise<void> {
@@ -36,6 +46,7 @@ export async function signInWithPassword(formData: FormData): Promise<void> {
   try {
     await signIn("credentials", { email, password, redirect: false, redirectTo: "/" });
   } catch (error) {
+    unstable_rethrow(error);
     failure = classifyLoginError(error);
     if (failure === "unavailable") logAuthFailure("auth_login_failed", error);
   }

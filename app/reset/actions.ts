@@ -19,15 +19,8 @@ import { resetEmailFlow } from "@/lib/auth/email-flows";
 import { resetFlowDeps } from "@/lib/auth/email-flows-deps";
 import { formString, normaliseEmail, outcome } from "@/lib/auth/forms";
 import { consumeIpLimit } from "@/lib/auth/limits";
-import {
-  checkPasswordRules,
-  hashPassword,
-  normalisePassword,
-} from "@/lib/auth/password";
-import { hashToken, looksLikeToken } from "@/lib/auth/secret-token";
-import { dbCall } from "@/lib/db-guard";
-import { setPassword } from "@/lib/db/identity";
-import { consumeResetToken } from "@/lib/db/tokens";
+import { completeResetFlow } from "@/lib/auth/token-flows";
+import { resetDeps } from "@/lib/auth/token-flows-deps";
 import { RequestLog } from "@/lib/log";
 
 type RequestStep = { to: string; email?: string };
@@ -71,46 +64,16 @@ export async function requestReset(formData: FormData): Promise<void> {
   redirect(outcome(log, step.to));
 }
 
-function retryUrl(code: string, token: string): string {
-  return looksLikeToken(token)
-    ? `/reset/confirm?error=${code}#t=${token}`
-    : `/reset/confirm?error=${code}`;
-}
-
-async function confirmStep(formData: FormData): Promise<string> {
-  const token = formString(formData, "token", 256);
-  const password = formString(formData, "password", 1024);
-  const confirm = formString(formData, "confirm", 1024);
-
-  if (!(await consumeIpLimit("token_ip", clientIp(await headers())))) {
-    return "/reset/confirm?error=rate_limited";
-  }
-  if (!looksLikeToken(token)) return "/reset/confirm?error=token_invalid";
-
-  // Checked before the token is spent, so a typo does not burn the link.
-  if (checkPasswordRules(password) !== "ok") return retryUrl("password_rules", token);
-  if (normalisePassword(password) !== normalisePassword(confirm)) {
-    return retryUrl("password_mismatch", token);
-  }
-
-  const passwordHash = await hashPassword(password);
-
-  const consumed = await dbCall("consumeResetToken", () =>
-    consumeResetToken(hashToken(token)),
-  );
-  if (!consumed) return "/reset/confirm?error=token_invalid";
-
-  // Bumps session_version: every existing session ends.
-  await dbCall("setPassword", () => setPassword(consumed.userId, passwordHash));
-  return "/login?notice=reset_done";
-}
-
 export async function completeReset(formData: FormData): Promise<void> {
   const log = new RequestLog("/reset/confirm", "POST");
 
   let to: string;
   try {
-    to = await confirmStep(formData);
+    to = await completeResetFlow(resetDeps(), {
+      token: formString(formData, "token", 256),
+      password: formString(formData, "password", 1024),
+      confirm: formString(formData, "confirm", 1024),
+    });
   } catch (error) {
     logAuthFailure("auth_reset_confirm_failed", error);
     to = "/reset/confirm?error=unavailable";

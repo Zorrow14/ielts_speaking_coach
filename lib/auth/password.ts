@@ -27,9 +27,11 @@ export const MIN_PASSWORD_LENGTH = 10;
 export const MAX_PASSWORD_LENGTH = 128;
 
 /** Bounds on parameters read from a stored string, so a corrupt row cannot ask for gigabytes. */
-const MAX_LOG_N = 20;
-const MAX_R = 16;
-const MAX_P = 16;
+const MAX_LOG_N = 17;
+const MAX_R = 8;
+const MAX_P = 4;
+/** Hard cap on memory a stored hash may demand (the bounds above need about 129 MiB). */
+const MAX_MAXMEM = 160 * 1024 * 1024;
 
 export type ScryptParams = { logN: number; r: number; p: number };
 
@@ -88,6 +90,7 @@ export function parseHash(stored: string): ParsedHash | null {
   if (!Number.isInteger(logN) || logN < 1 || logN > MAX_LOG_N) return null;
   if (!Number.isInteger(r) || r < 1 || r > MAX_R) return null;
   if (!Number.isInteger(p) || p < 1 || p > MAX_P) return null;
+  if (maxmemFor({ logN, r, p }) > MAX_MAXMEM) return null;
   const salt = Buffer.from(parts[4], "base64");
   const key = Buffer.from(parts[5], "base64");
   if (salt.length < 8 || key.length < 16) return null;

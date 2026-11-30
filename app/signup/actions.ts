@@ -11,7 +11,7 @@
  * redirect() works by throwing, so it is always called OUTSIDE any try block.
  */
 import { cookies, headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { redirect, unstable_rethrow } from "next/navigation";
 import { after } from "next/server";
 import { signIn } from "@/auth";
 import { logAuthEvent, logAuthFailure } from "@/lib/auth/auth-log";
@@ -19,13 +19,14 @@ import { clientIp } from "@/lib/auth/client-ip";
 import { INVITE_COOKIE, sealedCookieOptions } from "@/lib/auth/cookies";
 import { signupEmailFlow } from "@/lib/auth/email-flows";
 import { signupFlowDeps } from "@/lib/auth/email-flows-deps";
-import { formString, normaliseEmail, oneOf, outcome } from "@/lib/auth/forms";
+import { formString, oneOf, outcome } from "@/lib/auth/forms";
 import { hashEnteredInviteCode } from "@/lib/auth/invite-code";
 import { open, seal } from "@/lib/auth/keys";
 import { consumeIpLimit } from "@/lib/auth/limits";
 import { signupMode } from "@/lib/auth/signup-mode";
+import { emailSignupStep, type EmailStep } from "@/lib/auth/signup-step";
 import { dbCall } from "@/lib/db-guard";
-import { checkInvite } from "@/lib/db/invites";
+import { checkInvite, checkInviteById } from "@/lib/db/invites";
 import { RequestLog } from "@/lib/log";
 
 const PROVIDERS = ["google", "github"] as const;
@@ -97,20 +98,34 @@ export async function signUpWithProvider(formData: FormData): Promise<void> {
     redirect(outcome(log, refused || "/signup?error=credentials"));
   }
 
-  // The callback decides again (mode, invite, email) before anything is created.
-  await signIn(provider, { redirectTo: "/" });
+  // The callback decides again (mode, invite, email) before anything is
+  // created. signIn() redirects to the provider by throwing a Next navigation
+  // error, which must pass through: unstable_rethrow rethrows those and
+  // returns for anything else.
+  let failed = false;
+  try {
+    await signIn(provider, { redirectTo: "/" });
+  } catch (error) {
+    unstable_rethrow(error);
+    logAuthFailure("auth_signup_provider_failed", error);
+    failed = true;
+  }
+  if (failed) redirect(outcome(log, "/signup?error=unavailable"));
 }
-
-type EmailStep =
-  | { to: string; pending?: undefined }
-  | { to: string; pending: { email: string; inviteId: string } };
 
 export async function requestEmailSignup(formData: FormData): Promise<void> {
   const log = new RequestLog("/signup", "POST");
 
   let step: EmailStep;
   try {
-    step = await emailSignupStep(formData);
+    step = await emailSignupStep(
+      {
+        gate,
+        inviteFromCookie,
+        checkInviteById: (id) => dbCall("checkInviteById", () => checkInviteById(id)),
+      },
+      formString(formData, "email", 512),
+    );
   } catch (error) {
     logAuthFailure("auth_signup_email_failed", error);
     step = { to: "/signup?error=unavailable" };
@@ -133,14 +148,4 @@ export async function requestEmailSignup(formData: FormData): Promise<void> {
     });
   }
   redirect(outcome(log, step.to));
-}
-
-async function emailSignupStep(formData: FormData): Promise<EmailStep> {
-  const refused = await gate();
-  if (refused) return { to: refused };
-  const inviteId = await inviteFromCookie();
-  if (!inviteId) return { to: "/signup?error=invite_required" };
-  const email = normaliseEmail(formString(formData, "email", 512));
-  if (!email) return { to: "/signup?error=email_invalid" };
-  return { to: "/signup?notice=signup_sent", pending: { email, inviteId } };
 }

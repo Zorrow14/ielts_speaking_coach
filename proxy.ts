@@ -11,6 +11,6 @@ export const config = {
   // cookie, and the proxy must not add a refreshed one to the same response
   // (MULTI_USER.md section 4).
   matcher: [
-    "/((?!api/auth|auth/end|_next/static|_next/image|favicon.ico).*)",
+    "/((?!api/auth(?:/|$)|auth/end$|_next/static|_next/image|favicon\\.ico$).*)",
   ],
 };

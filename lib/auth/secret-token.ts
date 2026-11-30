@@ -30,13 +30,19 @@ export function looksLikeToken(value: unknown): value is string {
 /**
  * The absolute base for links in emails, from APP_BASE_URL only. Never from a
  * request header: a forged Host header would otherwise put an attacker's
- * domain in a real reset email. Null when unset or not http(s).
+ * domain in a real reset email. Null when unset or not http(s), or not https on VERCEL_ENV=production.
  */
-export function appBaseUrl(raw: string | undefined = process.env.APP_BASE_URL): string | null {
+export function appBaseUrl(
+  raw: string | undefined = process.env.APP_BASE_URL,
+  vercelEnv: string | undefined = process.env.VERCEL_ENV,
+): string | null {
   if (!raw) return null;
   try {
     const url = new URL(raw.trim());
     if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    // On production a link must not carry a token over plain http: treat the
+    // setting as unset, so no link is sent at all.
+    if (vercelEnv === "production" && url.protocol !== "https:") return null;
     return url.origin;
   } catch {
     return null;
