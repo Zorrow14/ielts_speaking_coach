@@ -18,6 +18,7 @@ export default async function LoginPage({
 }) {
   await redirectIfSignedIn();
   const { error, notice } = await searchParams;
+  const errorText = Array.isArray(error) ? error[0] : error;
 
   return (
     <AuthCard
@@ -26,6 +27,15 @@ export default async function LoginPage({
       lede="Answer Parts 1, 2 and 3 out loud. Each answer is transcribed and marked against the four speaking criteria, with your own words quoted as evidence."
     >
       <AuthMessages error={error} notice={notice} />
+
+      {errorText === "maintenance" && (
+        <p className="login__note muted">
+          <a href="/api/account/export" download>
+            Download all my data
+          </a>
+          . Downloading still works while the app is paused.
+        </p>
+      )}
 
       <ProviderButtons action={signInWithProvider} />
 
