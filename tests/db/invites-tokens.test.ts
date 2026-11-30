@@ -7,13 +7,15 @@ import { randomUUID } from "node:crypto";
 import { after, describe, it } from "node:test";
 import { sql } from "drizzle-orm";
 import { getDb } from "../../lib/db";
-import { checkInvite } from "../../lib/db/invites";
+import { checkInvite, checkInviteById } from "../../lib/db/invites";
 import {
   consumeResetToken,
   consumeSignupToken,
   createResetToken,
   createSignupToken,
   deleteSignupTokensForEmail,
+  peekResetToken,
+  peekSignupToken,
 } from "../../lib/db/tokens";
 import { createTracker, skip } from "./helpers";
 
@@ -144,5 +146,76 @@ describe("password reset tokens", { skip }, () => {
     assert.equal(await consumeResetToken(a1), null, "A's older token is gone");
     assert.deepEqual(await consumeResetToken(b1), { userId: b }, "B's token is untouched");
     assert.deepEqual(await consumeResetToken(a2), { userId: a });
+  });
+});
+
+describe("peeking at tokens", { skip }, () => {
+  it("peekSignupToken: true when live, false when expired or unknown, and it never consumes", async () => {
+    const invite = await t.invite();
+    const live = `st-${randomUUID()}`;
+    const old = `st-${randomUUID()}`;
+    const email = `peek-${randomUUID()}@example.test`;
+    await createSignupToken({ tokenHash: live, email, inviteId: invite.id, expiresAt: inFuture() });
+    await createSignupToken({ tokenHash: old, email, inviteId: invite.id, expiresAt: inFuture(-60_000) });
+
+    assert.equal(await peekSignupToken(live), true);
+    assert.equal(await peekSignupToken(live), true, "peeking twice changes nothing");
+    assert.equal(await peekSignupToken(old), false);
+    assert.equal(await peekSignupToken(`st-${randomUUID()}`), false);
+
+    assert.deepEqual(await consumeSignupToken(live), { email, inviteId: invite.id }, "still consumable once");
+    assert.equal(await consumeSignupToken(live), null);
+    assert.equal(await peekSignupToken(live), false, "gone after consume");
+    await assert.rejects(() => peekSignupToken(""), "an empty hash is rejected");
+  });
+
+  it("peekResetToken: true when live, false when expired or unknown, and it never consumes", async () => {
+    const user = await t.user({ label: "peek-reset" });
+    const live = `rt-${randomUUID()}`;
+    await createResetToken(user, live, inFuture());
+
+    assert.equal(await peekResetToken(live), true);
+    assert.equal(await peekResetToken(live), true);
+    assert.equal(await peekResetToken(`rt-${randomUUID()}`), false);
+    assert.deepEqual(await consumeResetToken(live), { userId: user }, "still consumable once");
+    assert.equal(await consumeResetToken(live), null);
+    assert.equal(await peekResetToken(live), false);
+
+    const expired = `rt-${randomUUID()}`;
+    await createResetToken(user, expired, inFuture(-60_000));
+    assert.equal(await peekResetToken(expired), false);
+    await assert.rejects(() => peekResetToken(""), "an empty hash is rejected");
+  });
+});
+
+describe("checkInviteById", { skip }, () => {
+  it("is true only for a live invite, and never changes used_count", async () => {
+    const db = getDb();
+    const used = async (id: string) =>
+      Number(((await db.execute(sql`select used_count from invites where id = ${id}`)).rows[0] as { used_count: number }).used_count);
+
+    const live = await t.invite({ maxUses: 2 });
+    assert.equal(await checkInviteById(live.id), true);
+    assert.equal(await checkInviteById(live.id), true);
+    assert.equal(await used(live.id), 0, "checking spends nothing");
+
+    const revoked = await t.invite();
+    await db.execute(sql`update invites set revoked_at = now() where id = ${revoked.id}`);
+    assert.equal(await checkInviteById(revoked.id), false);
+
+    const expired = await t.invite({ expiresInMs: -1000 });
+    assert.equal(await checkInviteById(expired.id), false);
+
+    const usedUp = await t.invite({ maxUses: 1 });
+    await db.execute(sql`update invites set used_count = 1 where id = ${usedUp.id}`);
+    assert.equal(await checkInviteById(usedUp.id), false);
+
+    assert.equal(await checkInviteById(randomUUID()), false, "unknown");
+  });
+
+  it("a malformed id returns false instead of throwing", async () => {
+    for (const bad of ["", "not-a-uuid", "1' or '1'='1", "00000000-0000-0000-0000-00000000000g"]) {
+      assert.equal(await checkInviteById(bad), false);
+    }
   });
 });

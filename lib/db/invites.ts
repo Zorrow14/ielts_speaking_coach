@@ -115,3 +115,24 @@ export async function clearInviteLabel(
   `);
   return result.rows.length > 0;
 }
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/**
+ * Read-only: is this invite id usable right now? For the sign-up flow, which
+ * holds the id from a sealed cookie. Not admin-gated, like checkInvite. A
+ * malformed id returns false without querying, so no driver text can leak.
+ */
+export async function checkInviteById(inviteId: string): Promise<boolean> {
+  if (!UUID.test(inviteId)) return false;
+  const db = getDb();
+  const result = await db.execute(sql`
+    select 1 from invites
+    where id = ${inviteId}::uuid
+      and revoked_at is null
+      and expires_at > now()
+      and used_count < max_uses
+    limit 1
+  `);
+  return result.rows.length > 0;
+}

@@ -74,3 +74,30 @@ export async function consumeResetToken(
   const row = result.rows[0] as Row | undefined;
   return row ? { userId: String(row.user_id) } : null;
 }
+
+/**
+ * Read-only: is there a live sign-up token with this hash? Consumes nothing,
+ * so a caller can reject a random token before spending a password hash.
+ */
+export async function peekSignupToken(tokenHash: string): Promise<boolean> {
+  if (!tokenHash) throw new Error("A token hash is required.");
+  const db = getDb();
+  const result = await db.execute(sql`
+    select 1 from signup_tokens
+    where token_hash = ${tokenHash} and expires_at > now()
+    limit 1
+  `);
+  return result.rows.length > 0;
+}
+
+/** Read-only twin of peekSignupToken for password reset tokens. */
+export async function peekResetToken(tokenHash: string): Promise<boolean> {
+  if (!tokenHash) throw new Error("A token hash is required.");
+  const db = getDb();
+  const result = await db.execute(sql`
+    select 1 from password_reset_tokens
+    where token_hash = ${tokenHash} and expires_at > now()
+    limit 1
+  `);
+  return result.rows.length > 0;
+}
