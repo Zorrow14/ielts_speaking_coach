@@ -287,6 +287,33 @@
     gap: var(--space-2);
   }
 
+  /* =====================================================================
+     Privacy and terms: long plain text at a readable line length
+     ===================================================================== */
+
+  .legal {
+    max-width: 44rem;
+  }
+
+  .legal__section {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    line-height: var(--leading-normal);
+  }
+
+  .legal__list {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+    padding-left: var(--space-5);
+  }
+
+  .legal a {
+    text-decoration: underline;
+    text-underline-offset: 0.2em;
+  }
+
   @media (forced-colors: active) {
     .admin-row,
     .invite-code__value,
