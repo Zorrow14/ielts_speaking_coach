@@ -38,10 +38,19 @@ const ALL_FILES = walk(join(ROOT, "app"))
 
 const ROUTE_FILES = ALL_FILES.filter((file) => file.endsWith(`${sep}route.ts`));
 
-/** Auth.js owns its own route; it has no session of its own to check. */
-const AUTH_HANDLER = join("app", "api", "auth");
+/**
+ * Auth.js owns its own route; it has no session of its own to check. Exactly
+ * this one file is skipped (it used to be the whole app/api/auth/ prefix).
+ */
+const AUTH_HANDLER = join("app", "api", "auth", "[...nextauth]", "route.ts");
 /** Deliberately public, and documented as returning nothing sensitive. */
 const PUBLIC_ROUTES = [join("app", "api", "health", "route.ts")];
+/**
+ * Public, narrow: clears the caller's own cookie. It reads the session through
+ * lib/auth/session's resolveSession (not requireUser, which would refuse the
+ * very states it exists to handle) and must never touch a user id.
+ */
+const END_ROUTE = join("app", "auth", "end", "route.ts");
 
 describe("every API route is authenticated", () => {
   it("found the routes to check", () => {
@@ -50,7 +59,7 @@ describe("every API route is authenticated", () => {
 
   for (const file of ROUTE_FILES) {
     const rel = relative(ROOT, file);
-    if (rel.startsWith(AUTH_HANDLER)) continue;
+    if (rel === AUTH_HANDLER) continue;
 
     it(rel, () => {
       const source = readFileSync(file, "utf8");
@@ -64,17 +73,56 @@ describe("every API route is authenticated", () => {
         return;
       }
 
-      // Either the route calls auth() itself, or it goes through the local
-      // currentUserId() helper, which does.
+      if (rel === END_ROUTE) {
+        // Comments describe signOut() in prose; only code counts.
+        const code = source
+          .replace(/\/\*[\s\S]*?\*\//g, "")
+          .split("\n")
+          .map((l) => l.replace(/^\s*\/\/.*$/, ""))
+          .join("\n");
+        assert.ok(
+          !/\buserId\b/.test(source),
+          `${rel} is public but mentions userId`,
+        );
+        const authImports = [
+          ...source.matchAll(/import\s*\{([^}]*)\}\s*from\s*"@\/auth"/g),
+        ].flatMap(([, names]) => names.split(",").map((n) => n.trim()).filter(Boolean));
+        assert.deepEqual(authImports, ["signOut"], `${rel} may import only signOut from @/auth`);
+        assert.equal(
+          [...code.matchAll(/\bsignOut\(/g)].length,
+          1,
+          `${rel} must call signOut exactly once`,
+        );
+        assert.ok(!/\bsignIn\(/.test(code), `${rel} must not sign anyone in`);
+        return;
+      }
+
+      // The route must go through requireUser(log) / requireAdmin(log). A bare
+      // `await auth()` is no longer accepted: only lib/auth may call it.
+      const calls = [
+        ...source.matchAll(/(\w+)\s*=\s*await\s+require(?:User|Admin)\(\s*log\s*\)/g),
+      ];
+      assert.ok(calls.length > 0, `${rel} never calls requireUser(log) or requireAdmin(log)`);
+      assert.ok(!/\bawait auth\(\)/.test(source), `${rel} calls auth() itself`);
+
+      // Every handler needs its own call.
+      const handlers = [
+        ...source.matchAll(/export\s+async\s+function\s+(GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS)\b/g),
+      ].length;
       assert.ok(
-        /\bawait auth\(\)/.test(source) || /currentUserId\(\)/.test(source),
-        `${rel} never resolves a session`,
+        calls.length >= handlers,
+        `${rel} has ${handlers} handlers but only ${calls.length} auth call(s)`,
       );
-      // And it must refuse when there is none.
-      assert.ok(
-        /401/.test(source),
-        `${rel} has no 401 path for an unauthenticated caller`,
-      );
+
+      // And it must RETURN the helper's refusal when not ok. The 401/403/503
+      // bodies live in lib/auth/resolve-session.ts (pinned in auth-structure).
+      for (const [, name] of calls) {
+        assert.match(
+          source,
+          new RegExp(`if\\s*\\(\\s*!${name}\\.ok\\s*\\)\\s*return\\s+${name}\\.response\\b`),
+          `${rel} does not return ${name}.response when the session is refused`,
+        );
+      }
     });
   }
 });
@@ -135,6 +183,9 @@ describe("secrets stay on the server", () => {
         "AUTH_GITHUB_SECRET",
         "ALLOWED_EMAILS",
         "ALLOWED_GITHUB_IDS",
+        "AUTH_GOOGLE_SECRET",
+        "GMAIL_APP_PASSWORD",
+        "GMAIL_USER",
       ]) {
         assert.ok(
           !source.includes(forbidden),
@@ -280,14 +331,29 @@ describe("security configuration", () => {
     });
   });
 
-  it("routes the sign-in decision through lib/allowlist", () => {
+  it("auth.ts routes the sign-in decision through lib/auth/decide-sign-in and returns its verdict", () => {
     // The fail-closed rules themselves are behaviour, pinned in
-    // tests/unit/allowlist.test.ts. Here: auth.ts must use that function and
-    // return its verdict, not grow a second check of its own.
+    // tests/unit/decide-sign-in.test.ts. Here: auth.ts must use that function
+    // and return its verdict, not grow a second check of its own.
     const authSource = readFileSync(join(ROOT, "auth.ts"), "utf8");
-    assert.match(authSource, /from "@\/lib\/allowlist"/);
-    assert.match(authSource, /decideSignIn\(profile,/);
-    assert.match(authSource, /return decision\.allowed;/);
+    assert.match(authSource, /import\s*\{[^}]*\bdecideSignIn\b[^}]*\}\s*from "@\/lib\/auth\/decide-sign-in"/);
+    assert.ok(!/lib\/allowlist/.test(authSource), "auth.ts still references lib/allowlist");
+    // Every decision is made by decideSignIn, and a refusal is returned from it.
+    assert.match(authSource, /const decision = decideSignIn\(/);
+    assert.match(authSource, /if \(!decision\.allow\) return refusalUrl\(decision\.reason\)/);
+    assert.match(authSource, /if \(decision\.allow\) return true/);
+    // The signIn callback's return value is the verdict function's, not a
+    // second check: `return await signInVerdict(...)` and nothing allowing
+    // outside it.
+    assert.match(authSource, /async function signInVerdict\(/);
+    assert.match(authSource, /return await signInVerdict\(/);
+    const callback = authSource.slice(authSource.indexOf("async signIn("));
+    const body = callback.slice(0, callback.indexOf("async jwt("));
+    assert.equal(
+      [...body.matchAll(/return true\b/g)].length,
+      0,
+      "the signIn callback returns true itself instead of through signInVerdict",
+    );
   });
 
   it("never logs the profile or an email during sign-in", () => {
