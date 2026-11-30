@@ -8,6 +8,7 @@
  * by user_id and leaves out secrets (see EXPORTED_TABLES / NOT_EXPORTED).
  */
 import { exportJsonStream } from "@/lib/auth/export-stream";
+import { isCrossSiteRequest } from "@/lib/auth/fetch-site";
 import { keyHash } from "@/lib/auth/keys";
 import { requireUser } from "@/lib/auth/session";
 import { dbCall, databaseFailure } from "@/lib/db-guard";
@@ -15,7 +16,7 @@ import { exportAccount } from "@/lib/db/account";
 import { RequestLog, errorResponse } from "@/lib/log";
 import { EXPORT_PER_HOUR, consumeLimit } from "@/lib/rate-limit";
 
-export async function GET() {
+export async function GET(request: Request) {
   const log = new RequestLog("/api/account/export", "GET");
 
   try {
@@ -23,6 +24,15 @@ export async function GET() {
     // their data out. Disabled and ended sessions are still refused.
     const current = await requireUser(log, { allowMaintenance: true });
     if (!current.ok) return current.response;
+
+    // The Lax cookie is sent on cross-site top-level navigations; refuse those
+    // before they spend the budget or force a download.
+    if (isCrossSiteRequest(request.headers.get("sec-fetch-site"))) {
+      return errorResponse(log, 403, "Open Settings and use the download button.", {
+        errorKind: "cross_site",
+        detail: "cross-site export request",
+      });
+    }
 
     const allowed = await dbCall("exportLimit", () =>
       consumeLimit("export_user", keyHash("export_user", current.user.id), EXPORT_PER_HOUR),
