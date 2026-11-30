@@ -222,20 +222,26 @@ async function handle(request: Request, log: RequestLog): Promise<Response> {
         { errorKind: "forbidden" },
       );
     }
-  } else {
-    sessionId = await dbCall("createSession", () =>
-      createSession({ userId, part, topic }),
-    );
   }
 
   const allowance = await dbCall("consumeDailyAllowance", () =>
     consumeDailyAllowance(userId, "evaluate", { role: current.user.role }),
   );
   if (!allowance.allowed) {
+    // A refused request writes no session. Only a session the caller already
+    // owns is echoed back.
     return errorResponse(log, 429, allowance.message, {
       errorKind: `quota_${allowance.limit}`,
-      extra: { sessionId },
+      ...(sessionId ? { extra: { sessionId } } : {}),
     });
+  }
+
+  // First answer of an attempt: create the session only now the allowance is
+  // granted.
+  if (!sessionId) {
+    sessionId = await dbCall("createSession", () =>
+      createSession({ userId, part, topic }),
+    );
   }
 
   try {
