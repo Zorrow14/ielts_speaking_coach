@@ -264,7 +264,7 @@ Every Gemini call (question, evaluation, model answer) uses a request against th
 
 | Limit | Applies to | Counts | Env var | Default |
 |---|---|---|---|---|
-| Per-user daily requests | everyone, admin included | every Gemini request | `DAILY_REQUEST_CAP` (exists) | 40 (unchanged; this is "admin keeps the current cap") |
+| Per-user daily requests | non-admin (admins exempt since 1 Dec 2026; was "everyone, admin included") | every Gemini request | `DAILY_REQUEST_CAP` (exists) | 40 |
 | Per-user burst | everyone | every Gemini request, per clock minute | `BURST_REQUEST_CAP` (exists) | 6 (unchanged) |
 | Per-user daily evaluations | non-admin | `/api/evaluate` only | `USER_DAILY_EVAL_CAP` | 10 |
 | Global daily evaluations | non-admin, all users together | `/api/evaluate` only | `GLOBAL_DAILY_EVAL_CAP` | 60 (the brief's number) |
@@ -718,7 +718,7 @@ export async function listUsersForAdmin(adminId: string, limit?: number): Promis
 - **The three new caps accept `0`**, meaning closed for non-admins. A garbage or negative value falls back to the default. `DAILY_REQUEST_CAP` and `BURST_REQUEST_CAP` are unchanged.
 - **Window starts are computed in JS from one `Date`** per call, so the app server's clock picks the window (not `select now()`). Each scope has its own window.
 - **A database error midway rolls back** the units taken in that call.
-- **Admins are exempt from the three new caps** (per-user evaluations, global evaluations, global requests), and still bound by `DAILY_REQUEST_CAP` and the burst cap.
+- **Admins are exempt from the three new caps** (per-user evaluations, global evaluations, global requests), and still bound by `DAILY_REQUEST_CAP` and the burst cap. *Amended 1 Dec 2026 at the owner's request: admins are now exempt from `DAILY_REQUEST_CAP` too, and bound only by the burst cap. See CLAUDE.md, `lib/rate-limit.ts`.*
 - **`/api/evaluate` creates its session only after the allowance is granted**, so a refused request leaves no empty session.
 - **Test-only export `consumeDailyAllowanceAt`** (with `consumeLimitAt` and `refundLimit`) takes a fixed time for the window-boundary tests. Nothing outside the tests should import them. A structure test enforcing that is **not yet written**; it is the one low review finding carried forward, to be added with the Stage 5 tests.
 - **`countUsers` and `listUsersForAdmin` take `adminId`**, as the note above says.

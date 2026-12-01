@@ -92,7 +92,7 @@ describe("consumeDailyAllowance order and refunds", { skip }, () => {
     assert.equal((await consumeDailyAllowanceAt(now(), u, "evaluate", o)).allowed, true);
   });
 
-  it("an admin bypasses the evaluation and global caps, and leaves the global counters untouched", async () => {
+  it("an admin bypasses the daily, evaluation and global caps, and leaves those counters untouched", async () => {
     const u = await t.user({ label: "adm" });
     const k = gkey();
     const o = {
@@ -106,8 +106,9 @@ describe("consumeDailyAllowance order and refunds", { skip }, () => {
       assert.equal((await consumeDailyAllowanceAt(now(), u, "evaluate", o)).allowed, true);
     }
     const used = await usage(u);
-    assert.equal(used.day, 3);
+    assert.equal(used.day, 0, "no daily counter for an admin");
     assert.equal(used.day_evaluate, 0, "no evaluation counter for an admin");
+    assert.equal(used.minute, 3, "the burst counter still counts an admin");
     assert.equal(await globalUsed("global_evaluations", k), 0);
     assert.equal(await globalUsed("global_requests", k), 0);
 
@@ -119,17 +120,21 @@ describe("consumeDailyAllowance order and refunds", { skip }, () => {
     );
   });
 
-  it("an admin is still bound by the per-user daily cap", async () => {
+  // Reversed on 1 Dec 2026 (owner's request): admins used to be bound by the
+  // per-user daily cap; they are now exempt from it and only from it. The
+  // same user and cap that used to be refused on the third call now pass.
+  it("an admin is NOT bound by the per-user daily cap", async () => {
     const u = await t.user({ label: "adm-day" });
     const prev = process.env.DAILY_REQUEST_CAP;
     process.env.DAILY_REQUEST_CAP = "2";
     try {
       const o = { role: "admin" as const, globalKey: gkey() };
-      assert.equal((await consumeDailyAllowanceAt(now(), u, "question", o)).allowed, true);
-      assert.equal((await consumeDailyAllowanceAt(now(), u, "question", o)).allowed, true);
-      const r = await consumeDailyAllowanceAt(now(), u, "question", o);
-      assert.equal(r.allowed, false);
-      if (!r.allowed) assert.equal(r.limit, "daily");
+      for (let i = 0; i < 3; i++) {
+        const r = await consumeDailyAllowanceAt(now(), u, "question", o);
+        assert.equal(r.allowed, true, `admin call ${i + 1} past a daily cap of 2`);
+        assert.equal(r.allowed && r.dailyCapSkipped, true);
+      }
+      assert.equal((await usage(u)).day, 0);
     } finally {
       if (prev === undefined) delete process.env.DAILY_REQUEST_CAP;
       else process.env.DAILY_REQUEST_CAP = prev;
@@ -210,7 +215,8 @@ describe("a refused request still spends a burst unit", { skip }, () => {
   it("daily refusals spend minute units until the burst refusal takes over", async () => {
     const u = await t.user({ label: "dailyburst" });
     await withEnv({ DAILY_REQUEST_CAP: "1", BURST_REQUEST_CAP: "3" }, async () => {
-      const o = { role: "admin" as const, globalKey: gkey() };
+      // A non-admin (admins skip the daily cap); the global caps are out of the way.
+      const o = { userEvalCap: big, globalEvalCap: big, globalRequestCap: big, globalKey: gkey() };
       const r = [];
       for (let i = 0; i < 5; i++) r.push(await consumeDailyAllowanceAt(at, u, "question", o));
       assert.deepEqual(r.map((x) => (x.allowed ? "ok" : x.limit)), ["ok", "daily", "daily", "burst", "burst"]);

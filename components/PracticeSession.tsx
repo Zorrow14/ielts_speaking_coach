@@ -31,6 +31,7 @@ import RetryComparison from "./RetryComparison";
 import ErrorReference from "./ErrorReference";
 import { referenceFrom } from "@/lib/error-reference";
 import { PART2_PREP_MS, PART2_SOFT_LIMIT_MS } from "@/lib/audio";
+import type { ClientUsage } from "@/lib/rate-limit";
 import type { ResultView } from "@/lib/result-view";
 import type { Part, QuestionResponse } from "@/lib/schemas";
 
@@ -80,7 +81,7 @@ export default function PracticeSession({ part }: { part: Part }) {
   const [error, setError] = useState<string | null>(null);
   /** Short request-id reference for an API failure; null otherwise. */
   const [errorRef, setErrorRef] = useState<string | null>(null);
-  const [usage, setUsage] = useState<{ used: number; cap: number } | null>(null);
+  const [usage, setUsage] = useState<ClientUsage | null>(null);
   const [prepMsLeft, setPrepMsLeft] = useState(PART2_PREP_MS);
   const [pending, setPending] = useState<Pending | null>(null);
   /**
@@ -361,7 +362,9 @@ export default function PracticeSession({ part }: { part: Part }) {
 
       {usage ? (
         <p className="practice__usage">
-          {usage.used} of {usage.cap} practice requests used today
+          {"dailyCapSkipped" in usage
+            ? "No daily limit (admin)"
+            : `${usage.used} of ${usage.cap} practice requests used today`}
         </p>
       ) : null}
 

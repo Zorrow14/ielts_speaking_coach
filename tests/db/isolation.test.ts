@@ -26,7 +26,7 @@ import {
 } from "../../lib/db/schema";
 import { getAnswerByClientToken, getSession, saveEvaluation } from "../../lib/db/queries";
 import { addVocab, deleteVocab, listVocab, updateVocab } from "../../lib/db/vocab";
-import { consumeDailyAllowance } from "../../lib/rate-limit";
+import { consumeDailyAllowanceAt } from "../../lib/rate-limit";
 import type { Evaluation } from "../../lib/schemas";
 import type { Scored } from "../../lib/scoring";
 
@@ -184,6 +184,19 @@ describe("user isolation", { skip }, () => {
 });
 
 describe("daily cap", { skip }, () => {
+  // A non-admin: admins skip the daily cap (1 Dec 2026), so these tests that
+  // used role "admin" to step around the global caps now use a normal user
+  // with an isolated global key and the global caps out of the way.
+  const asUser = (key: string) => ({
+    role: "user" as const,
+    globalKey: key,
+    userEvalCap: 100000,
+    globalEvalCap: 100000,
+    globalRequestCap: 100000,
+  });
+  const dropGlobal = (key: string) =>
+    getDb().execute(sql`delete from limit_buckets where key_hash = ${key}`);
+
   it("cannot be exceeded by parallel requests", async () => {
     const db = getDb();
     const cap = 5;
@@ -191,11 +204,14 @@ describe("daily cap", { skip }, () => {
     // Raise the burst limit out of the way; this test is about the day cap.
     process.env.BURST_REQUEST_CAP = "1000";
     const user = await makeUser("race");
+    const key = `test-${randomUUID()}`;
 
     try {
       // Twenty simultaneous claims against a cap of five.
       const results = await Promise.all(
-        Array.from({ length: 20 }, () => consumeDailyAllowance(user, "question", { role: "admin" })),
+        Array.from({ length: 20 }, () =>
+          consumeDailyAllowanceAt(new Date(), user, "question", asUser(key)),
+        ),
       );
       const allowed = results.filter((result) => result.allowed).length;
 
@@ -221,6 +237,7 @@ describe("daily cap", { skip }, () => {
     } finally {
       await db.delete(rateBuckets).where(eq(rateBuckets.userId, user));
       await db.delete(users).where(eq(users.id, user));
+      await dropGlobal(key);
       delete process.env.DAILY_REQUEST_CAP;
       delete process.env.BURST_REQUEST_CAP;
     }
@@ -231,11 +248,12 @@ describe("daily cap", { skip }, () => {
     process.env.DAILY_REQUEST_CAP = "100";
     process.env.BURST_REQUEST_CAP = "2";
     const user = await makeUser("burst");
+    const key = `test-${randomUUID()}`;
 
     try {
-      const first = await consumeDailyAllowance(user, "question", { role: "admin" });
-      const second = await consumeDailyAllowance(user, "question", { role: "admin" });
-      const third = await consumeDailyAllowance(user, "question", { role: "admin" });
+      const first = await consumeDailyAllowanceAt(new Date(), user, "question", asUser(key));
+      const second = await consumeDailyAllowanceAt(new Date(), user, "question", asUser(key));
+      const third = await consumeDailyAllowanceAt(new Date(), user, "question", asUser(key));
 
       assert.equal(first.allowed, true);
       assert.equal(second.allowed, true);
@@ -251,6 +269,7 @@ describe("daily cap", { skip }, () => {
     } finally {
       await db.delete(rateBuckets).where(eq(rateBuckets.userId, user));
       await db.delete(users).where(eq(users.id, user));
+      await dropGlobal(key);
       delete process.env.DAILY_REQUEST_CAP;
       delete process.env.BURST_REQUEST_CAP;
     }

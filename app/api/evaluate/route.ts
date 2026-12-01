@@ -29,7 +29,7 @@ import {
 import { DatabaseError, dbCall, databaseFailure } from "@/lib/db-guard";
 import { GeminiCallError, GeminiOutputError, evaluateAnswer } from "@/lib/gemini";
 import { RequestLog, errorResponse } from "@/lib/log";
-import { consumeDailyAllowance } from "@/lib/rate-limit";
+import { clientUsage, consumeDailyAllowance } from "@/lib/rate-limit";
 import { buildResultView } from "@/lib/result-view";
 import { partSchema } from "@/lib/schemas";
 import { score, tooShortToScore } from "@/lib/scoring";
@@ -343,7 +343,7 @@ async function handle(request: Request, log: RequestLog): Promise<Response> {
         durationSec,
         wordCount: evaluation.transcript.trim().split(/\s+/).length,
         isRetry: retryOfAnswerId !== null,
-        usage: { used: allowance.used, cap: allowance.cap },
+        usage: clientUsage(allowance),
       }),
     );
   } catch (error) {

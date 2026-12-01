@@ -3,7 +3,7 @@ import { generateQuestion, GeminiCallError, GeminiOutputError } from "@/lib/gemi
 import { recentTopics } from "@/lib/db/queries";
 import { dbCall, databaseFailure } from "@/lib/db-guard";
 import { RequestLog, errorResponse } from "@/lib/log";
-import { consumeDailyAllowance } from "@/lib/rate-limit";
+import { clientUsage, consumeDailyAllowance } from "@/lib/rate-limit";
 import { questionRequestSchema } from "@/lib/schemas";
 
 /** A question is a small text call; it has no business taking a minute. */
@@ -60,7 +60,7 @@ export async function POST(request: Request) {
     return log.finish(
       Response.json({
         ...question,
-        usage: { used: allowance.used, cap: allowance.cap },
+        usage: clientUsage(allowance),
       }),
     );
   } catch (error) {

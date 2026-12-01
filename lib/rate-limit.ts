@@ -82,7 +82,12 @@ function positiveInt(raw: string | undefined, fallback: number): number {
 export type CapLimit = "daily" | "evaluations" | "burst" | "global";
 
 export type CapResult =
-  | { allowed: true; used: number; cap: number }
+  | { allowed: true; dailyCapSkipped: false; used: number; cap: number }
+  /**
+   * An admin: the per-user daily counter was neither read nor incremented,
+   * so there is no "used of cap" to report. The burst cap still applied.
+   */
+  | { allowed: true; dailyCapSkipped: true }
   | {
       allowed: false;
       used: number;
@@ -91,6 +96,21 @@ export type CapResult =
       /** Which limit refused it, for the response status and the log. */
       limit: CapLimit;
     };
+
+/**
+ * What the three Gemini routes send the browser as `usage`. An admin gets the
+ * marker instead of numbers, so the UI says "no daily limit (admin)" rather
+ * than a count against a cap that does not apply to them.
+ */
+export type ClientUsage = { used: number; cap: number } | { dailyCapSkipped: true };
+
+export function clientUsage(
+  allowance: Extract<CapResult, { allowed: true }>,
+): ClientUsage {
+  return allowance.dailyCapSkipped
+    ? { dailyCapSkipped: true }
+    : { used: allowance.used, cap: allowance.cap };
+}
 
 type RateKind = "day" | "minute" | "day_evaluate";
 
@@ -196,9 +216,16 @@ const GLOBAL_KEY = "all";
 /**
  * Claims one unit of quota for a Gemini-backed request.
  *
- * Order: per-user day, per-user evaluations (non-admin, evaluate only), burst,
- * global evaluations (non-admin, evaluate only), global requests (non-admin).
- * Admins never touch the evaluation or global counters.
+ * Order: per-user day (non-admin), per-user evaluations (non-admin, evaluate
+ * only), burst, global evaluations (non-admin, evaluate only), global requests
+ * (non-admin).
+ *
+ * Admins (role exactly "admin") touch ONLY the burst counter: no per-user day,
+ * no evaluations, no global counters, so their traffic can neither be refused
+ * by those limits nor use up the shared global allowance. The burst cap is
+ * never skipped for anyone. The result carries `dailyCapSkipped: true`. The
+ * role must come from the database-refreshed session (requireUser), never
+ * from the request; a disabled admin is refused before this is reached.
  *
  * A refused request still spends one burst (minute) unit, so a client sitting
  * at a cap cannot loop for free: any client, allowed or refused, gets at most
@@ -287,21 +314,27 @@ export async function consumeDailyAllowanceAt(
   };
 
   try {
-    const dayUsed = await consume(userId, "day", dayStart, daily);
-    if (dayUsed === null) {
-      const used = await currentUsage(userId, "day", dayStart);
-      return await refuseSpendingBurst(
-        {
-          allowed: false,
+    // An admin's daily counter is never touched: 0 stands in for "used before
+    // this request" in a burst refusal, and nothing is pushed to undo.
+    let dayUsed = 1;
+    if (!admin) {
+      const claimed = await consume(userId, "day", dayStart, daily);
+      if (claimed === null) {
+        const used = await currentUsage(userId, "day", dayStart);
+        return await refuseSpendingBurst(
+          {
+            allowed: false,
+            used,
+            cap: daily,
+            limit: "daily",
+            message: `You have used today's ${daily} practice requests. The allowance resets at midnight UTC.`,
+          },
           used,
-          cap: daily,
-          limit: "daily",
-          message: `You have used today's ${daily} practice requests. The allowance resets at midnight UTC.`,
-        },
-        used,
-      );
+        );
+      }
+      dayUsed = claimed;
+      undo.push({ minute: false, fn: () => refund(userId, "day", dayStart) });
     }
-    undo.push({ minute: false, fn: () => refund(userId, "day", dayStart) });
 
     if (countsEval) {
       // A cap of 0 closes the limit; a counter insert would otherwise admit
@@ -380,7 +413,9 @@ export async function consumeDailyAllowanceAt(
     // Audit trail of which route spent what. Not used for enforcement.
     await getDb().insert(apiRequests).values({ userId, route });
 
-    return { allowed: true, used: dayUsed, cap: daily };
+    return admin
+      ? { allowed: true, dailyCapSkipped: true }
+      : { allowed: true, dailyCapSkipped: false, used: dayUsed, cap: daily };
   } catch (error) {
     await rollBack(true, true);
     throw error;

@@ -17,7 +17,7 @@ import {
   GeminiOutputError,
 } from "@/lib/gemini";
 import { RequestLog, errorResponse } from "@/lib/log";
-import { consumeDailyAllowance } from "@/lib/rate-limit";
+import { clientUsage, consumeDailyAllowance } from "@/lib/rate-limit";
 import { modelAnswerRequestSchema } from "@/lib/schemas";
 
 export const maxDuration = 45;
@@ -82,7 +82,7 @@ export async function POST(request: Request) {
     return log.finish(
       Response.json({
         ...modelAnswer,
-        usage: { used: allowance.used, cap: allowance.cap },
+        usage: clientUsage(allowance),
       }),
     );
   } catch (error) {

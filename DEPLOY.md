@@ -22,11 +22,11 @@ into a chat, a commit, an issue, or a log.
 | `ALLOWED_EMAILS` | **Deprecated** comma-separated email allowlist | Used only while `ALLOWED_GITHUB_IDS` is empty, and logs a deprecation warning when it decides. **Fails closed**: with both empty, nobody can sign in. |
 | `GEMINI_API_KEY` | Google AI Studio key | Server only. Never referenced in client code, and a runtime guard throws if the module is ever bundled for the browser. |
 | `GEMINI_MODEL` | Model id | Currently `gemini-3.5-flash-lite`. See CLAUDE.md for why, and `npm run calibrate` before changing it. |
-| `DAILY_REQUEST_CAP` | Optional, default 40 | Combined daily cap across `/api/question`, `/api/evaluate` and `/api/model-answer`, per UTC day. |
-| `BURST_REQUEST_CAP` | Optional, default 6 | Requests allowed per clock minute. Stops a stuck retry burning the day's allowance. |
+| `DAILY_REQUEST_CAP` | Optional, default 40 | Combined daily cap per user across `/api/question`, `/api/evaluate` and `/api/model-answer`, per UTC day. **Admins are exempt** (since 1 Dec 2026): their daily counter is not touched, and the practice screen says "No daily limit (admin)". |
+| `BURST_REQUEST_CAP` | Optional, default 6 | Requests allowed per clock minute. Stops a stuck retry burning the day's allowance. **Applies to everyone, admins included**: it is the only per-user limit an admin has. |
 | `USER_DAILY_EVAL_CAP` | Optional, default 10 (`multi-user` branch only) | Marked answers per non-admin user per UTC day. `0` closes it for non-admins. Admins exempt. |
 | `GLOBAL_DAILY_EVAL_CAP` | Optional, default 60 (`multi-user` branch only) | Marked answers per UTC day across all non-admin users. `0` closes it. |
-| `GLOBAL_DAILY_REQUEST_CAP` | Optional, default 150 (`multi-user` branch only) | Every Gemini request per UTC day across all non-admin users. Set it below the model's free-tier daily quota minus your own 40. `0` closes it. |
+| `GLOBAL_DAILY_REQUEST_CAP` | Optional, default 150 (`multi-user` branch only) | Every Gemini request per UTC day across all non-admin users. Set it below the model's free-tier daily quota minus what you expect to use yourself (admins have no daily cap, only the burst cap). `0` closes it. |
 
 `AUTH_URL` is only needed if Vercel's inferred URL is wrong; normally leave it
 unset.
@@ -677,7 +677,7 @@ type the values):
 | `GMAIL_APP_PASSWORD` | the App Password from step 4 (mark Sensitive) |
 | `USER_DAILY_EVAL_CAP` | optional, default 10 |
 | `GLOBAL_DAILY_EVAL_CAP` | optional, default 60 |
-| `GLOBAL_DAILY_REQUEST_CAP` | optional, default 150. Set it **below the model's free-tier requests per day minus your own 40**, which only you can read from your Gemini quota page. `0` closes it for everyone except admins. |
+| `GLOBAL_DAILY_REQUEST_CAP` | optional, default 150. Set it **below the model's free-tier requests per day minus what you expect to use yourself**, which only you can read from your Gemini quota page. Admins have no daily cap (only `BURST_REQUEST_CAP`, 6 a minute), so heavy admin use can still exhaust the provider's quota for everyone. `0` closes it for everyone except admins. |
 
 - **Leave `USERS_ENABLED` unset.** It is the kill switch (`0` means
   maintenance for non-admins).
