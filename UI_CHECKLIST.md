@@ -15,11 +15,11 @@ box only when you have looked.
   colours. Do these first.
 - Sections **0 to 7** are the earlier checklist. They are still valid except where a
   line says **Superseded**; those lines are kept for the record, and the R steps replace them.
-- **Which build to test.** The `responsive-pass` branch is not merged or deployed. Test it
-  only after the owner has deployed it (production after the merge, or a preview that has
-  the `dev` database, see `DEPLOY.md` section 2). A phone on a plain `http://` address
-  on your network cannot record, because browsers allow the microphone only on https or
-  localhost, so the recording steps need a real https deployment.
+- **Which build to test.** The responsive pass is live in production: merged into `main` as `05e2cdf` and
+  deployed on 2 Dec 2026 (`DEPLOY.md` section 10). Run the R steps against
+  `https://ieltsspeakingcoach.vercel.app`, signed in. A phone on a plain `http://` address on your
+  network cannot record, because browsers allow the microphone only on https or localhost, so use the
+  production URL for the recording steps.
 - Note the device, OS version, browser and date at the top of each run.
 
 Run: device ____________  OS ________  browser ________  date ________

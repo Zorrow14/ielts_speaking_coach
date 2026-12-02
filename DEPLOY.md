@@ -445,10 +445,8 @@ migrations, `0000`-`0008`:** `npm run smoke -- https://ieltsspeakingcoach.vercel
 `predeploy: passed: production schema in sync (9/9 migrations applied)`. Production
 deployment `dpl_Ds6g8fa91bu6zRNBiKacy3KDRPaW` serves `18e6a06` on `main`.
 
-**Not known from any log:** whether every manual step below was done (linking the owner
-account, every environment variable, the test account). Steps marked **owner to confirm**
-are exactly those. Do not treat them as done until you have checked. The steps are kept as
-written, so you can run any that turns out to be missing.
+**Owner-confirmed on 2 Dec 2026:** the manual steps of this section were done (owner-account linking, the environment variables, the test account). **Checked independently:** a read-only listing of the Vercel Production environment variable *names* (no values read) shows `USER_DAILY_EVAL_CAP`, `GLOBAL_DAILY_EVAL_CAP`, `GLOBAL_DAILY_REQUEST_CAP`, `BURST_REQUEST_CAP`, `DAILY_REQUEST_CAP`, `SIGNUP_MODE`, `APP_BASE_URL`, `GMAIL_USER`, `GMAIL_APP_PASSWORD`, `AUTH_GOOGLE_ID`, `AUTH_GOOGLE_SECRET`, `AUTH_GITHUB_ID`, `AUTH_GITHUB_SECRET`, `AUTH_SECRET`, `DATABASE_URL` (Production only), `GEMINI_API_KEY` and `GEMINI_MODEL`. `ALLOWED_GITHUB_IDS` and `ALLOWED_EMAILS` are no longer set. `USERS_ENABLED` is not set, so it defaults to on. **The owner-account link was not independently checked** (that needs a production query), so it rests on the owner's confirmation; neither were the variable values, including whether `SIGNUP_MODE` is `invite`.
+The steps are kept as written, in case one has to be repeated.
 
 The `multi-user` work adds migration `0008`, sign-in by Google, GitHub or email and
 password, invite-only sign-up, caps, Settings, admin, export and deletion. Design:
@@ -491,7 +489,7 @@ is already set, so the shell value wins over `.env.local` (which points at
 
 ### Step 1. Snapshot production
 
-**Status: owner to confirm.** Not visible in any log whether the snapshot branch `before-0008-multi-user` was taken.
+**Status: done (owner confirmed 2 Dec 2026).** Not independently visible: whether the snapshot branch `before-0008-multi-user` was taken.
 
 The point-in-time restore window on this project is **6 hours**
 (`history_retention_seconds = 21600`). A branch you create now is the only real
@@ -552,7 +550,7 @@ transaction. Everything else in `0008` is additive.
 
 ### Step 3. Link your existing account and make it admin
 
-**Status: owner to confirm.** Nothing in the logs shows whether `scripts/link-owner-account.mts --apply` was run against production.
+**Status: done (owner confirmed 2 Dec 2026).** **Not independently checked:** the link needs a production query, so it rests on the owner's confirmation.
 
 Without this, the first sign-in after the merge is "a new account in closed
 mode" and is refused (`MULTI_USER.md` section 14).
@@ -630,7 +628,7 @@ leave the empty one alone for now.
 
 ### Step 4. Google OAuth client and email
 
-**Status: owner to confirm.** Not visible from any log.
+**Status: done (owner confirmed 2 Dec 2026).** The Google and Gmail variable names are present in Vercel Production; their values were not read.
 
 **Google sign-in** (Google Cloud console, a project of your choice):
 
@@ -682,7 +680,7 @@ create an App Password, 2-Step Verification is not on.
 
 ### Step 5. Environment variables, merge, sign in
 
-**Status: the merge is done** (PR #1 is in `main`, and production serves `18e6a06`). **The environment variables are owner to confirm**, and so is the sign-in.
+**Status: done (owner confirmed 2 Dec 2026).** The merge is done (PR #1 is in `main`). The environment variable names listed above are present in Vercel Production, and `ALLOWED_GITHUB_IDS` and `ALLOWED_EMAILS` are gone; values were not read.
 
 **Vercel → Settings → Environment Variables, Production only** (names here; you
 type the values):
@@ -749,7 +747,7 @@ dashboard is a trap.
 
 ### Step 6. Test account, end to end
 
-**Status: owner to confirm.** Not visible from any log.
+**Status: done (owner confirmed 2 Dec 2026).** Not independently visible.
 
 1. **/admin → Invites → create one invite**: max uses **1**, a short expiry
    (1 day). **Copy the code when it appears; it is shown once** and only a hash
@@ -809,7 +807,7 @@ dashboard is a trap.
 
 ### Step 7. Open sign-ups by invite
 
-**Status: owner to confirm.** Not visible from any log; the privacy page's Gemini-terms placeholder must be filled in first.
+**Status: done (owner confirmed 2 Dec 2026).** `SIGNUP_MODE` is set in Production, but its value was not read, so whether it is `invite` is not independently known. The privacy page's Gemini-terms placeholder must be filled in before inviting anyone.
 
 Only after step 6 passed in full: set `SIGNUP_MODE=invite` (Production), then
 **redeploy**. **Check:** an invite code now works at `/signup`, and a signup with
@@ -931,8 +929,9 @@ From Stages 4 and 5:
 
 ## 10. Responsive pass rollout (branch `responsive-pass`)
 
-**Status: written down, not run.** Nothing in this section has been executed. The branch
-is not merged and not deployed. It changes CSS, a few components and the tests. It adds **no
+**Status (2 Dec 2026): steps 1 to 5 are done; step 6, the device checklist, is still open.** The branch was merged
+into `main` as `05e2cdf` (no-ff) and pushed, and Vercel production deployment
+`dpl_3n8UJeud6xTirSQEx8xWFcmtNVBG` built it and serves https://ieltsspeakingcoach.vercel.app. It changes CSS, a few components and the tests. It adds **no
 migration, no schema change and no API change**, and it needs no new environment variable.
 
 `playwright` (1.65.1) and `esbuild` (0.25.12) are added as **devDependencies**, pinned
@@ -943,6 +942,8 @@ Commands are PowerShell, run from the root of the `responsive-pass` checkout
 (`git branch --show-current` prints `responsive-pass`).
 
 ### Step 1. Local checks
+
+**Done 2 Dec 2026.** On the merged `main`, before the push: lint and typecheck clean, 998 offline tests pass, and a local production build compiled. The optional sweep is not part of the deployment.
 
 ```powershell
 npm run lint; npm run typecheck; npm run test
@@ -969,6 +970,8 @@ run it from.
 
 ### Step 2. Check production's schema
 
+**Done 2 Dec 2026, by the build gate rather than locally.** `npm run db:check` against production was **not** run on the owner's machine (no production URL there). The Vercel build's predeploy gate made the same comparison and passed (step 4).
+
 There is no migration on this branch, but the build gate still runs on every production
 build, so confirm production is in step with `drizzle/` first. Use the masked prompt from
 section 9 (never paste a connection string):
@@ -987,6 +990,8 @@ the build is refused by design. Finish section 9 step 2 first; do not use `SKIP_
 
 ### Step 3. Merge through a pull request
 
+**Done 2 Dec 2026.** Merge commit `05e2cdf` (no-ff) on `main`, pushed.
+
 ```powershell
 git push -u origin responsive-pass
 gh pr create --base main --head responsive-pass --title "Responsive pass" --body "CSS, components and tests only. No migration. See DEPLOY.md section 10."
@@ -995,6 +1000,8 @@ gh pr create --base main --head responsive-pass --title "Responsive pass" --body
 Review the diff on GitHub, then merge it there. Merging deploys to production.
 
 ### Step 4. Read the Vercel build log
+
+**Done 2 Dec 2026.** Deployment `dpl_3n8UJeud6xTirSQEx8xWFcmtNVBG`: `predeploy: passed: production schema in sync (9/9 migrations applied)`, and only 2 packages added (`playwright` and `playwright-core`) with no browser download.
 
 Vercel -> Deployments -> the new production deployment -> **Build Logs**. Search `predeploy:`.
 
@@ -1006,6 +1013,8 @@ Vercel -> Deployments -> the new production deployment -> **Build Logs**. Search
 
 ### Step 5. Anonymous smoke test
 
+**Done 2 Dec 2026.** `npm run smoke -- https://ieltsspeakingcoach.vercel.app` passed 9 of 9.
+
 ```powershell
 npm run smoke -- https://ieltsspeakingcoach.vercel.app
 ```
@@ -1013,6 +1022,8 @@ npm run smoke -- https://ieltsspeakingcoach.vercel.app
 **Check:** every row says PASS and the exit code is 0.
 
 ### Step 6. The by-hand device checklist
+
+**Open.** Nothing in `UI_CHECKLIST.md` R1 to R5 has been run on a real device.
 
 Work through sections **R1 to R5** of [`UI_CHECKLIST.md`](UI_CHECKLIST.md): iPhone Safari,
 an Android phone in Chrome, an iPad, a laptop in Chrome and Firefox with the keyboard only,
