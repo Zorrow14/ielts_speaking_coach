@@ -902,3 +902,114 @@ From Stages 4 and 5:
   that sign-out is not clipped and the bottom bar takes over below the limit.
 - No signed-in page (Settings, admin, home with the first-run notice, practice)
   has been rendered at any width or theme.
+
+---
+
+## 10. Responsive pass rollout (branch `responsive-pass`)
+
+**Status: written down, not run.** Nothing in this section has been executed. The branch
+is not merged and not deployed. It changes CSS, a few components and the tests. It adds **no
+migration, no schema change and no API change**, and it needs no new environment variable.
+
+`playwright` (1.65.1) and `esbuild` (0.25.12) are added as **devDependencies**, pinned
+exactly. They have no install scripts, so a Vercel build downloads no browsers, and they are
+not part of the deployed bundle. They are used only by `npm run sweep`, which is local.
+
+Commands are PowerShell, run from the root of the `responsive-pass` checkout
+(`git branch --show-current` prints `responsive-pass`).
+
+### Step 1. Local checks
+
+```powershell
+npm run lint; npm run typecheck; npm run test
+```
+
+On 2 Dec 2026 this gave 998 offline tests (`DATABASE_URL` empty) and 1118 against the `dev`
+branch, 0 failed. Run it again yourself; trust your run, not this line.
+
+Optional, and only if you want to see the measurements yourself (needs a build first and a
+one-off browser download, on your machine only):
+
+```powershell
+npm run build
+npx playwright install chromium webkit firefox
+npm run sweep
+```
+
+The sweep starts its own server on 127.0.0.1 with the database, Gemini and Gmail variables
+blanked, and refuses to run if `VERCEL_ENV` is set. Output goes to the gitignored `.sweep/`.
+It is not part of `npm run test`. Do not set `DATABASE_URL` or `VERCEL_ENV` in the window you
+run it from.
+
+**Check:** lint, typecheck and tests all exit 0.
+
+### Step 2. Check production's schema
+
+There is no migration on this branch, but the build gate still runs on every production
+build, so confirm production is in step with `drizzle/` first. Use the masked prompt from
+section 9 (never paste a connection string):
+
+```powershell
+$s = Read-Host "Production connection string" -AsSecureString
+$env:DATABASE_URL = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
+  [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
+npm run db:check
+Remove-Item Env:\DATABASE_URL
+```
+
+**Check:** `in sync (N/N applied)`, where N is the number of migrations in `drizzle/` on this
+branch. That is 9 here (`0000` to `0008`), so it must say `9/9`. If production is behind,
+the build is refused by design. Finish section 9 step 2 first; do not use `SKIP_DB_CHECK`.
+
+### Step 3. Merge through a pull request
+
+```powershell
+git push -u origin responsive-pass
+gh pr create --base main --head responsive-pass --title "Responsive pass" --body "CSS, components and tests only. No migration. See DEPLOY.md section 10."
+```
+
+Review the diff on GitHub, then merge it there. Merging deploys to production.
+
+### Step 4. Read the Vercel build log
+
+Vercel -> Deployments -> the new production deployment -> **Build Logs**. Search `predeploy:`.
+
+**Check:**
+- `passed: production schema in sync (9/9 migrations applied).`
+- The install step downloaded no browser (no `Downloading Chromium`, `Downloading Webkit`
+  or `Downloading Firefox` lines).
+- The build finished and the deployment shows Ready.
+
+### Step 5. Anonymous smoke test
+
+```powershell
+npm run smoke -- https://ieltsspeakingcoach.vercel.app
+```
+
+**Check:** every row says PASS and the exit code is 0.
+
+### Step 6. The by-hand device checklist
+
+Work through sections **R1 to R5** of [`UI_CHECKLIST.md`](UI_CHECKLIST.md): iPhone Safari,
+an Android phone in Chrome, an iPad, a laptop in Chrome and Firefox with the keyboard only,
+and Windows forced colours. **None of these has been run on any real device.** The sweep
+measured only a local headless browser. The ones most worth doing first are R1.1 (the level
+meter on iPhone Safari), R1.3 and R1.4 (the on-screen keyboard), R1.5 (rotation during a
+recording) and R4.1 (the skip link). Write down what fails, with the device and the exact
+step number.
+
+### Step 7. Rollback
+
+There is no migration and no data change, so rollback is code only.
+
+- **Fast:** section 6. Vercel -> Deployments -> the last good deployment -> **Promote to
+  Production**. It does not rebuild.
+- **Clean:** revert the merge commit and push it through a pull request.
+
+```powershell
+git switch main
+git pull
+git revert -m 1 <merge-commit-hash>
+```
+
+Nothing in the database needs undoing, and the schema gate is unaffected.

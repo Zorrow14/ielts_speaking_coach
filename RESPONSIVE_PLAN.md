@@ -486,3 +486,58 @@ G1 → G2 → G3 → G4 → G5 → G6, each followed by `npm run lint && npm run
 and the sweep on the affected cells. Before-numbers are taken once from the untouched CSS and
 recorded. Nothing is called verified without a measured number from the sweep or a named
 device check.
+
+
+## Outcome (2 Dec 2026)
+
+Written after the work. Everything here was measured by `npm run sweep` in a local
+headless browser (Chromium, WebKit, Firefox) or read from the source. **No real device has
+been tested.** Branch `responsive-pass`, not merged, not deployed.
+
+**What was done, per group**
+- Tooling: `npm run sweep` and `npm run sweep:fixtures`, with `playwright` 1.65.1 and
+  `esbuild` 0.25.12 as exact devDependencies. Its own server, blanked secrets, fixtures for
+  signed-in screens, output in gitignored `.sweep/`.
+- G1: notch padding kept in landscape, wrapping button labels, column-form fields at content
+  height, long strings. G2: 44px segmented options, brand link and settings links.
+- G3: the home grid, part list and result criteria follow their container.
+- G4: bottom-bar spacing tokens, scroll padding, the compact idle and recording dock, the
+  two-column More sheet. G4b and G5: the compact practice header, wrapping table labels, 64rem
+  data pages, capped chart heights with the legend at the bottom.
+- G6: hover only under `(hover: hover)`, the forced-colours checked state, the skip link
+  (added in `4ca49a9`; the message of `a4ec351` said it was there before it was), a viewport
+  meta on `global-error`.
+- Stage 3: structure guards E1 to E8 in `tests/structure/responsive-*.test.ts`. Stage 4: a
+  WebKit radio fill and large-font overflow at 320px.
+
+**Final numbers**
+- Tests: 998 offline and 1118 against `dev`, 0 failed. The earlier 858/962 and 868/988 were
+  inflated by a stale compiled test in `.testbuild`; the real figures before the branch were
+  852 and 972.
+- Chromium, full matrix (12 widths at 800 tall, height probes 600 to 900, 844x390, 667x375,
+  200% and 400% zoom, both themes, 32 targets): every criterion passes except 10 checks at
+  400% zoom (320x200), where focusable table regions are taller than the visible band.
+- Before Stage 2: overflow 86, escape 84, tap targets 770, bar overlap 600, focus or scroll
+  under the bar 662, question hidden by the dock 52, oversized fields 288, sheet 16.
+- WebKit and Firefox (cells 320, 390, 768, 1280, 844x390, both themes): all pass except A4b.
+  WebKit 140 failures (programmatic `focus()` neither scrolls a partly visible control nor
+  applies scroll-padding; `scrollIntoView`, A4c, passes). Firefox 26, mostly tall table regions.
+- Large default font: Firefox at 20px and 24px works, overflow 0. Headless Chromium ignores
+  the preference, so it is recorded unsupported.
+
+**Left, not fixed**
+- At 844x390 with a 20px font the question shows 62px above the dock (target 96), and some
+  focus-under-the-bar failures remain at the large font.
+- The 0.01rem query gap; the orientation and aspect-ratio trigger for the compact dock, header
+  and sheet (a narrow portrait window with toolbars can get the compact dock); layout
+  containment on `.shell` and `.result`; dead CSS (`.toast*`, `.tab`, `.shell--centred`);
+  `:has()` needing Firefox 121 or later; Chart.js canvas text not scaling with the default font;
+  table-region names awaiting the owner's review.
+- Not measured at all: a real iPhone, Android phone or iPad, the level meter on iPhone Safari,
+  the on-screen keyboard, the notch, the Safari toolbar, forced-colours rendering, and signed-in
+  pages on a live server (the owner skipped the storage-state sweep). These are
+  `UI_CHECKLIST.md` R1 to R5, none run. Rollout is `DEPLOY.md` section 10.
+
+**Owner decisions:** 38rem/608px kept; Playwright approved; data pages at 64rem; tap guard
+limited to a class list; esbuild approved; signed-in sweep skipped; compact practice header;
+orientation trigger kept.
