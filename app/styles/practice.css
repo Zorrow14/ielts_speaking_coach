@@ -20,6 +20,9 @@
 
   .practice-page__header {
     display: flex;
+    /* At a large default font the title and Leave session no longer fit one
+       row at 320px; the button drops below the title instead of overflowing. */
+    flex-wrap: wrap;
     align-items: flex-start;
     justify-content: space-between;
     gap: var(--space-3);
@@ -678,6 +681,9 @@
 
     .dock--recording .level-meter {
       grid-area: meter;
+      /* Shrink and clip inside its grid area at any font size. */
+      min-width: 0;
+      overflow: hidden;
       height: 1.5rem;
       gap: 4px;
     }
@@ -795,12 +801,21 @@
         height: 1rem;
       }
 
+      /* Alert on its own row, tightened so the dock stays under about 110px:
+         row gap 4 -> 2 (saves 4px over two gaps) and alert line-height 1.35
+         -> 1.2 (two lines save about 4px). Text, role and the 44px Stop
+         button are unchanged. */
       .dock--recording .recording:has(> .alert) {
         grid-template-columns: minmax(0, 1fr) auto;
         grid-template-areas:
           "status stop"
           "alert alert"
           "track track";
+        row-gap: 0.125rem;
+      }
+
+      .dock--recording .recording > .alert {
+        line-height: 1.2;
       }
     }
   }
@@ -1218,6 +1233,10 @@
     gap: var(--space-2);
   }
 
+  .indicator__value .badge {
+    white-space: normal;
+  }
+
   .indicator__number {
     font-family: var(--font-mono);
     font-size: var(--text-lg);
@@ -1447,6 +1466,9 @@
 
   .save-button {
     margin-left: calc(-1 * var(--space-3));
+    /* .button--tiny is nowrap; at a large font the label would push past the
+       card, so this one may wrap. */
+    white-space: normal;
   }
 
   .saved-note {
@@ -1567,7 +1589,22 @@
 
   .compare__groups {
     display: grid;
+    /* An implicit auto column grows to its widest unbreakable content and
+       pushed the page wider than 320px at a large font. */
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
+  }
+
+  .compare__group .badge {
+    white-space: normal;
+  }
+
+  /* Belt and braces against a flex or grid parent growing past 320px. */
+  .compare,
+  .compare__group,
+  .compare .table-scroll {
+    min-width: 0;
+    max-width: 100%;
   }
 
   .compare__group {
