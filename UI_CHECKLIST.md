@@ -156,11 +156,11 @@ marked **Superseded**, the R steps above replace it.
 ## 0. Already measured (29 Nov 2026, by Claude, without signing in)
 
 **Lighthouse 13.6.0 on `/login`, local production builds, median of 3 runs:**
-`8928409` is the commit before Stage 1; `ui-followup` is this branch.
+`d3dd2f4` is the commit before Stage 1; `ui-followup` is this branch.
 
 | Build | Form | Perf | A11y | Best pr. | LCP | TBT | CLS | Weight |
 |---|---|---|---|---|---|---|---|---|
-| before (`8928409`) | mobile | 100 | 100 | 100 | 762 ms | 14 ms | 0 | 208 KB |
+| before (`d3dd2f4`) | mobile | 100 | 100 | 100 | 762 ms | 14 ms | 0 | 208 KB |
 | after (`ui-followup`) | mobile | 100 | 100 | 100 | 758 ms | 14 ms | 0 | 241 KB |
 | before | desktop | 100 | 100 | 100 | 208 ms | 0 | 0 | 208 KB |
 | after | desktop | 100 | 100 | 100 | 210 ms | 0 | 0 | 241 KB |

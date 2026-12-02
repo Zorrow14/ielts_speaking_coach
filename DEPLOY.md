@@ -24,9 +24,9 @@ into a chat, a commit, an issue, or a log.
 | `GEMINI_MODEL` | Model id | Currently `gemini-3.5-flash-lite`. See CLAUDE.md for why, and `npm run calibrate` before changing it. |
 | `DAILY_REQUEST_CAP` | Optional, default 40 | Combined daily cap per user across `/api/question`, `/api/evaluate` and `/api/model-answer`, per UTC day. **Admins are exempt** (since 1 Dec 2026): their daily counter is not touched, and the practice screen says "No daily limit (admin)". |
 | `BURST_REQUEST_CAP` | Optional, default 6 | Requests allowed per clock minute. Stops a stuck retry burning the day's allowance. **Applies to everyone, admins included**: it is the only per-user limit an admin has. |
-| `USER_DAILY_EVAL_CAP` | Optional, default 10 (`multi-user` branch only) | Marked answers per non-admin user per UTC day. `0` closes it for non-admins. Admins exempt. |
-| `GLOBAL_DAILY_EVAL_CAP` | Optional, default 60 (`multi-user` branch only) | Marked answers per UTC day across all non-admin users. `0` closes it. |
-| `GLOBAL_DAILY_REQUEST_CAP` | Optional, default 150 (`multi-user` branch only) | Every Gemini request per UTC day across all non-admin users. Set it below the model's free-tier daily quota minus what you expect to use yourself (admins have no daily cap, only the burst cap). `0` closes it. |
+| `USER_DAILY_EVAL_CAP` | Optional, default 10 (multi-user, on `main`) | Marked answers per non-admin user per UTC day. `0` closes it for non-admins. Admins exempt. |
+| `GLOBAL_DAILY_EVAL_CAP` | Optional, default 60 (multi-user, on `main`) | Marked answers per UTC day across all non-admin users. `0` closes it. |
+| `GLOBAL_DAILY_REQUEST_CAP` | Optional, default 150 (multi-user, on `main`) | Every Gemini request per UTC day across all non-admin users. Set it below the model's free-tier daily quota minus what you expect to use yourself (admins have no daily cap, only the burst cap). `0` closes it. |
 
 `AUTH_URL` is only needed if Vercel's inferred URL is wrong; normally leave it
 unset.
@@ -89,6 +89,8 @@ For local work, a second OAuth app with `http://localhost:3000/api/auth/callback
 ---
 
 ## 3a. The sign-in allowlist
+
+**Superseded since the multi-user merge.** No code on `main` reads `ALLOWED_GITHUB_IDS` or `ALLOWED_EMAILS` any more; sign-in is decided by `lib/auth/decide-sign-in.ts` (section 9). This section is kept for the record. Whether either variable is still set in Vercel is not known from any log.
 
 **Who gets in is decided by GitHub's numeric account id**, set in
 `ALLOWED_GITHUB_IDS`. The id never changes and the account holder cannot edit
@@ -436,21 +438,29 @@ the whole production branch for one row.
 
 ## 9. Multi-user rollout (Stages 2 to 6)
 
-**Status: written down, not run.** Nothing in this section has been executed
-against production. Production is still on `main`, 8/8 migrations
-(`0000`-`0007`), single user. The `multi-user` branch adds migration `0008`,
-sign-in by Google, GitHub or email and password, invite-only sign-up, caps,
-Settings, admin, export and deletion. Design: [`MULTI_USER.md`](MULTI_USER.md),
-especially sections 1, 5, 12 and 14.
+**Status (2 Dec 2026).** The `multi-user` branch is merged to `main` (PR #1, `e636678`), and
+the admin daily-cap exemption (`d621845`) is on `main`. **Production is at 9 of 9
+migrations, `0000`-`0008`:** `npm run smoke -- https://ieltsspeakingcoach.vercel.app` on
+2 Dec 2026 reported `schema 9/9 applied`, and the Vercel production build log printed
+`predeploy: passed: production schema in sync (9/9 migrations applied)`. Production
+deployment `dpl_Ds6g8fa91bu6zRNBiKacy3KDRPaW` serves `18e6a06` on `main`.
+
+**Not known from any log:** whether every manual step below was done (linking the owner
+account, every environment variable, the test account). Steps marked **owner to confirm**
+are exactly those. Do not treat them as done until you have checked. The steps are kept as
+written, so you can run any that turns out to be missing.
+
+The `multi-user` work adds migration `0008`, sign-in by Google, GitHub or email and
+password, invite-only sign-up, caps, Settings, admin, export and deletion. Design:
+[`MULTI_USER.md`](MULTI_USER.md), especially sections 1, 5, 12 and 14.
 
 **Do the steps in order and stop at the first failed check.** Steps 1 to 3 touch
-only the database and change nothing a visitor can see. Step 5 is the merge.
+only the database and change nothing a visitor can see. Step 5 is the merge (done; see the status above).
 
 Conventions in this section:
 
-- Commands are PowerShell, run from the root of the **`multi-user` checkout**
-  (`git branch --show-current` prints `multi-user`; that checkout contains
-  `0008`, `main` does not).
+- Commands are PowerShell, run from the root of a checkout of `main` (it now contains
+  `0008` and the multi-user code).
 - Never paste a connection string into a chat, an issue, a command line or a
   `Read-Host` label. Use the masked prompt below.
 - **Vercel environment changes take effect only in a new deployment.** After
@@ -481,6 +491,8 @@ is already set, so the shell value wins over `.env.local` (which points at
 
 ### Step 1. Snapshot production
 
+**Status: owner to confirm.** Not visible in any log whether the snapshot branch `before-0008-multi-user` was taken.
+
 The point-in-time restore window on this project is **6 hours**
 (`history_retention_seconds = 21600`). A branch you create now is the only real
 safety net for anything you notice later than that.
@@ -498,6 +510,8 @@ Delete the branch only after the rollout has been stable for a while (days, not
 hours). Remember it holds a full copy of your data.
 
 ### Step 2. Apply migration `0008`
+
+**Status: applied.** Production is at 9/9 (smoke and build log, 2 Dec 2026). Not recorded: when, or whether it was applied after a snapshot.
 
 ```powershell
 # (masked prompt from above first; this must be production)
@@ -537,6 +551,8 @@ transaction. Everything else in `0008` is additive.
   would create a second `users` row instead of failing.
 
 ### Step 3. Link your existing account and make it admin
+
+**Status: owner to confirm.** Nothing in the logs shows whether `scripts/link-owner-account.mts --apply` was run against production.
 
 Without this, the first sign-in after the merge is "a new account in closed
 mode" and is refused (`MULTI_USER.md` section 14).
@@ -614,6 +630,8 @@ leave the empty one alone for now.
 
 ### Step 4. Google OAuth client and email
 
+**Status: owner to confirm.** Not visible from any log.
+
 **Google sign-in** (Google Cloud console, a project of your choice):
 
 1. **APIs & Services → OAuth consent screen.**
@@ -663,6 +681,8 @@ somewhere private (a password manager), not in this repo. If Google refuses to
 create an App Password, 2-Step Verification is not on.
 
 ### Step 5. Environment variables, merge, sign in
+
+**Status: the merge is done** (PR #1 is in `main`, and production serves `18e6a06`). **The environment variables are owner to confirm**, and so is the sign-in.
 
 **Vercel → Settings → Environment Variables, Production only** (names here; you
 type the values):
@@ -729,6 +749,8 @@ dashboard is a trap.
 
 ### Step 6. Test account, end to end
 
+**Status: owner to confirm.** Not visible from any log.
+
 1. **/admin → Invites → create one invite**: max uses **1**, a short expiry
    (1 day). **Copy the code when it appears; it is shown once** and only a hash
    is stored.
@@ -786,6 +808,8 @@ dashboard is a trap.
     counts with step 3.
 
 ### Step 7. Open sign-ups by invite
+
+**Status: owner to confirm.** Not visible from any log; the privacy page's Gemini-terms placeholder must be filled in first.
 
 Only after step 6 passed in full: set `SIGNUP_MODE=invite` (Production), then
 **redeploy**. **Check:** an invite code now works at `/signup`, and a signup with
