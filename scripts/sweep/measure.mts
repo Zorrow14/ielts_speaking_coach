@@ -241,6 +241,10 @@ export function measurePage(options: MeasureOptions): PageReport {
     if (want.has("A4c")) {
       const check = newCheck();
       focusables.forEach((el, index) => {
+        // The skip link is off-screen by design until it has focus, so scrolling it
+        // into view without focus must not count against it. A4b and X-skip-link
+        // still check it, focused. Nothing else is excluded from A4c.
+        if (el.classList.contains("skip-link")) return;
         el.scrollIntoView({ block: "end", behavior: "instant" as ScrollBehavior });
         const by = covered(el);
         if (by) fail(check, { selector: describe(el), index, numbers: { coveredBy: by } });
@@ -248,6 +252,43 @@ export function measurePage(options: MeasureOptions): PageReport {
       jump(0);
       checks.A4c = check;
     }
+  }
+
+  // ---- X-skip-link: present, first focusable, and 44px tall and on screen when focused ----
+  if (want.has("X-skip-link")) {
+    const check = newCheck();
+    const link = document.querySelector<HTMLElement>("a.skip-link");
+    if (!link) {
+      fail(check, { selector: "a.skip-link", index: 0, numbers: { present: false } });
+    } else {
+      const first = Array.from(
+        document.querySelectorAll<HTMLElement>('a[href], button, input:not([type="hidden"]), select, textarea, summary, [tabindex]:not([tabindex="-1"])'),
+      ).find((el) => el.getClientRects().length > 0);
+      link.focus();
+      const box = link.getBoundingClientRect();
+      const height = round(box.height);
+      const inside =
+        box.left >= -0.5 && box.top >= -0.5 && box.right <= window.innerWidth + 0.5 && box.bottom <= window.innerHeight + 0.5;
+      const focused = document.activeElement === link;
+      if (first !== link || height < 44 || !inside || !focused) {
+        fail(check, {
+          selector: "a.skip-link",
+          index: 0,
+          numbers: {
+            firstFocusable: first === link,
+            focused,
+            height,
+            insideViewport: inside,
+            left: round(box.left),
+            top: round(box.top),
+            right: round(box.right),
+          },
+        });
+      }
+      link.blur();
+      jump(0);
+    }
+    checks["X-skip-link"] = check;
   }
 
   // ---- A8: the sidebar never scrolls or clips ----

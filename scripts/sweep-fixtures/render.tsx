@@ -6,7 +6,7 @@
  * and called from there. Never imported by the app.
  *
  * The page it writes mirrors app/layout.tsx: `<html data-theme className=fonts>`,
- * `<body><div class="app"><Nav/><div class="app__content">{main}</div></div>`,
+ * `<body><div class="app"><a class="skip-link"/><Nav/><div class="app__content" id="main-content" tabindex="-1">{main}</div></div>`,
  * so `.app`, `.nav`, `.app__content` and `<main>` match the real structure and
  * the bottom bar is in the DOM (criteria A4 and A9 depend on it).
  */
@@ -69,8 +69,13 @@ function Document({
       </head>
       <body>
         <div className="app">
+          <a className="skip-link" href="#main-content">
+            Skip to content
+          </a>
           <Nav initialTheme="system" signedIn isAdmin={fixture.admin} />
-          <div className="app__content">{fixture.main}</div>
+          <div className="app__content" id="main-content" tabIndex={-1}>
+            {fixture.main}
+          </div>
         </div>
         {fixture.hydrate ? <script src={`/js/${fixture.hydrate}.js`} defer /> : null}
         {fixture.openSheet ? (

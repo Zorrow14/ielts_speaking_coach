@@ -670,11 +670,11 @@ function originFor(target: Target): string {
 function wantedCriteria(cell: Cell, variant: Variant): string[] {
   let list: string[];
   if (variant.fontPx !== null) {
-    list = ["A1", "A1b", "A2", "A3", "A4a", "A4b", "A4c", "A8", "A9", "A10"];
+    list = ["A1", "A1b", "A2", "A3", "A4a", "A4b", "A4c", "A8", "A9", "A10", "X-skip-link"];
   } else if (cell.group === "zoom") {
-    list = ["A1", "A1b", "A2", "A4a", "A4b", "A4c", "A8"];
+    list = ["A1", "A1b", "A2", "A4a", "A4b", "A4c", "A8", "X-skip-link"];
   } else {
-    list = ["A1", "A1b", "A2", "A3", "A4a", "A4b", "A4c", "A8", "A9", "A10", "X-button-height", "X-field-height", "X-sheet-fit"];
+    list = ["A1", "A1b", "A2", "A3", "A4a", "A4b", "A4c", "A8", "A9", "A10", "X-button-height", "X-field-height", "X-sheet-fit", "X-skip-link"];
   }
   return options.criteria ? list.filter((c) => options.criteria?.has(c)) : list;
 }

@@ -265,6 +265,7 @@ export const CRITERIA = [
   "X-button-height",
   "X-field-height",
   "X-sheet-fit",
+  "X-skip-link",
   "X-zoom-function",
 ] as const;
 export type Criterion = (typeof CRITERIA)[number];
