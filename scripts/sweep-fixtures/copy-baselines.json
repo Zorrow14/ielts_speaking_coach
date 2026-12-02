@@ -1,0 +1,11 @@
+{
+  "app/mistakes/page.tsx": "811baacc3f1f1cf6",
+  "app/page.tsx": "1690e1231bd1684b",
+  "app/progress/page.tsx": "cb34dc70ca0d5b15",
+  "app/settings/page.tsx": "6d38078f799af81b",
+  "app/vocab/page.tsx": "46530c77d87452f7",
+  "app/vocab/review/page.tsx": "6db3edd32713c2ae",
+  "app/weekly/page.tsx": "08a3d83dc13db62a",
+  "components/PracticeSession.tsx": "29a2662905aeb75f",
+  "components/Recorder.tsx": "6c1525d0ea8ed5d1"
+}

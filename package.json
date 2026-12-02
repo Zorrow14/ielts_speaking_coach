@@ -15,7 +15,9 @@
     "calibrate": "tsc -p tsconfig.calibration.json && node .calibration/tests/calibration/run.js",
     "db:studio": "drizzle-kit studio",
     "db:check": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/db-check.mts",
-    "smoke": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/smoke.mts"
+    "smoke": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/smoke.mts",
+    "sweep": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/sweep.mts",
+    "sweep:fixtures": "node --disable-warning=MODULE_TYPELESS_PACKAGE_JSON scripts/sweep-fixtures.mts"
   },
   "dependencies": {
     "@google/genai": "^3.6.1",

@@ -1,0 +1,12 @@
+{
+  // Used only by esbuild (scripts/sweep-fixtures.mts passes it as `tsconfig`), never by
+  // `tsc`, the app build or tsconfig.tests.json. It pins what esbuild reads from the root
+  // config (the "@/*" paths and the JSX runtime) so a change to the root config's
+  // other options cannot silently change how fixtures are bundled.
+  "extends": "../../tsconfig.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "paths": { "@/*": ["../../*"] }
+  },
+  "include": ["./**/*.ts", "./**/*.tsx"]
+}
