@@ -1,11 +1,13 @@
 # Rollback: guest mode, 27 November 2026
 
+**Commit IDs were rewritten on 2 Dec 2026 (messages only; file contents are unchanged). The map is at the end of this file.**
+
 Guest mode was built on top of phase 5, deployed, and rolled back the same day.
 This file records what happened and what to do differently, so a retry does not
 repeat it.
 
 **Nothing was lost.** The work is on branch `backup/guest-attempt-20261127`,
-tagged `guest-attempt-20261127`, both pointing at `db189b1`.
+tagged `guest-attempt-20261127`, both pointing at `db189b1` in the local repository (never pushed, not rewritten). The same commit on GitHub's rewritten history is `6e38907`, if it is reachable there.
 
 ---
 
@@ -29,7 +31,7 @@ This is the single most important thing on this page.
 
 The Vercel production deployment reads the Neon **`production`** branch, and that
 branch still had only migrations `0000` and `0001` applied. Meanwhile the
-deployed code was from `db189b1`, which expects `0006`. Four separate routes were
+deployed code was from `6e38907`, which expects `0006`. Four separate routes were
 failing, and only one of them was guest:
 
 | Route | Failing on | Introduced by | Phase |
@@ -60,10 +62,10 @@ line, instead of the clear error the route was designed to return.
 
 ## What was removed
 
-### Code — revert commit `3a83f6e` on `rollback/pre-guest`
+### Code — revert commit `df57f8d` on `rollback/pre-guest`
 
-Reverts `380a1f6`, `1951d29` and `db189b1`. The resulting tree is byte-identical
-to `44713c3`, verified with `git diff --stat 44713c3` returning empty.
+Reverts `ad79b01`, `19eb18e` and `6e38907`. The resulting tree is byte-identical
+to `b037d22`, verified with `git diff --stat b037d22` returning empty.
 
 Deleted outright:
 
@@ -145,7 +147,7 @@ names.
 4. **Smoke-test the deployed app after each phase**, not after five. One recorded
    answer against production would have caught this at phase 3.
 
-5. **Then restore guest mode** with `git cherry-pick 380a1f6 1951d29 db189b1`, or
+5. **Then restore guest mode** with `git cherry-pick 380a1f6 1951d29 db189b1` (local IDs; on GitHub's rewritten history the same commits are `ad79b01 19eb18e 6e38907`), or
    `git merge backup/guest-attempt-20261127`. The code itself was not at fault and
    needs no rework — its migration `0006` is additive and safe on populated
    tables. Re-add `botid` with `npm install botid@1.5.13`.
@@ -160,7 +162,7 @@ names.
 ## Still open after this rollback
 
 > **Status as of 29 Nov 2026: everything below is resolved.** Production has
-> all eight migrations (`0000`–`0007`), the live build is `54305ad`, the
+> all eight migrations (`0000`–`0007`), the live build is `a3c1e53`, the
 > predeploy gate now fails any production build whose database is behind, and
 > `npm run smoke` passes. The restore-point branches listed below were deleted,
 > and `dev` no longer expires. Kept as written for the record.
@@ -169,10 +171,35 @@ names.
   that needs `0005`. `/api/question`, `/progress` and `/vocab` will keep failing
   until the migration runs. The rollback did not address this and was never going
   to.
-- The Vercel production deployment is still `db189b1`, the guest-mode build. See
+- The Vercel production deployment is still `6e38907`, the guest-mode build. See
   the deployment section below.
 - Neon branch `before-0002-0006` exists as a restore point taken before the
   attempted production migration. Delete it once production is healthy.
 - Neon branch `sqlcheck-phase4` is a leftover scratch branch from phase 4
   verification. Safe to delete.
 - The `dev` branch has a TTL and expires 2026-12-26.
+
+---
+
+## Commit ID map (history rewrite, 2 Dec 2026)
+
+Every commit ID on GitHub changed when the `Co-Authored-By` and `Claude-Session` lines were stripped from commit messages. File contents are unchanged. The old IDs still exist in the local backup `ielts_speaking_coach-backup-20261202.git`. Vercel deployment IDs (`dpl_...`) did not change.
+
+| Old | New | What it was |
+|---|---|---|
+| `1951d29` | `19eb18e` | guest-mode commit |
+| `210ad5d` | `23140d8` | multi-user gate commit (30 Nov) |
+| `380a1f6` | `ad79b01` | guest-mode commit |
+| `3a83f6e` | `df57f8d` | guest rollback revert on `rollback/pre-guest` |
+| `44713c3` | `b037d22` | the tree the rollback restored |
+| `54305ad` | `a3c1e53` | hardening round 2 |
+| `8928409` | `d3dd2f4` | the commit before UI Stage 1 |
+| `ab8b1ca` | `8e7e673` | docs-only commit on top of hardening round 2 |
+| `db189b1` | `6e38907` | last guest-mode commit |
+| `ee3f59d` | `b30ee63` | UI follow-up |
+| `5986f71` | `d621845` | admin daily-cap exemption |
+| `a82f0ea` | `e636678` | PR #1 merge (multi-user) |
+| `32a557d` | `18e6a06` | the commit production serves on 2 Dec 2026 |
+| `7abdeea` | `68bf675` | tip of the `multi-user` branch before PR #1 ("Docs: Stage 5 re-review outcome…") |
+
+**Exception:** the local branch `backup/guest-attempt-20261127` and its tag were never pushed and were not rewritten, so they still point at `db189b1`.

@@ -89,7 +89,7 @@ export default async function WeeklyPage() {
     .slice(0, 3);
 
   return (
-    <main className="shell">
+    <main className="shell shell--data">
       <header className="shell__header">
         <h1>Weekly report</h1>
         <p className="muted">
@@ -133,7 +133,7 @@ export default async function WeeklyPage() {
           ever.
         </p>
 
-        <div className="table-scroll">
+        <div className="table-scroll" role="region" tabIndex={0} aria-label="Weekly scores by criterion, scrollable">
           <table className="data-table">
             <thead>
               <tr>

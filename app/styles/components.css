@@ -29,7 +29,9 @@
     font-weight: var(--weight-medium);
     line-height: 1.2;
     text-decoration: none;
-    white-space: nowrap;
+    white-space: normal;
+    text-align: center;
+    text-wrap: balance;
     cursor: pointer;
     transition:
       background-color var(--duration-fast) var(--ease-standard),
@@ -38,8 +40,10 @@
       transform var(--duration-fast) var(--ease-standard);
   }
 
-  .button:hover {
-    background: var(--color-accent-hover);
+  @media (hover: hover) {
+    .button:hover {
+      background: var(--color-accent-hover);
+    }
   }
 
   /* A press is felt rather than seen: 1px, no bounce. */
@@ -67,9 +71,11 @@
     border-color: var(--color-border-strong);
   }
 
-  .button--quiet:hover,
-  .button--secondary:hover {
-    background: var(--color-surface-2);
+  @media (hover: hover) {
+    .button--quiet:hover,
+    .button--secondary:hover {
+      background: var(--color-surface-2);
+    }
   }
 
   /* Text-only, for low-emphasis actions next to a primary. */
@@ -80,8 +86,10 @@
     padding-inline: var(--space-3);
   }
 
-  .button--ghost:hover {
-    background: var(--color-accent-soft);
+  @media (hover: hover) {
+    .button--ghost:hover {
+      background: var(--color-accent-soft);
+    }
   }
 
   .button--danger {
@@ -89,14 +97,20 @@
     color: var(--color-surface);
   }
 
-  .button--danger:hover {
-    background: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
+  @media (hover: hover) {
+    .button--danger:hover {
+      background: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
+    }
   }
 
   /* Smaller look, same 44px touch area. */
   .button--tiny {
     font-size: var(--text-sm);
     padding: var(--space-2) var(--space-3);
+    /* Single-line: tiny buttons sit in tight rows (Sign out, Save, Edit,
+       admin row actions) and their labels are 2-3 short words, so they
+       cannot overflow, while a wrapped one would shrink to min-content. */
+    white-space: nowrap;
   }
 
   .button--large {
@@ -121,9 +135,11 @@
     transition: background-color var(--duration-fast) var(--ease-standard);
   }
 
-  .icon-button:hover {
-    background: var(--color-surface-2);
-    color: var(--color-text);
+  @media (hover: hover) {
+    .icon-button:hover {
+      background: var(--color-surface-2);
+      color: var(--color-text);
+    }
   }
 
   .icon-button svg {
@@ -168,8 +184,10 @@
       background-color var(--duration-fast) var(--ease-standard);
   }
 
-  .card--link:hover {
-    border-color: var(--color-border-strong);
+  @media (hover: hover) {
+    .card--link:hover {
+      border-color: var(--color-border-strong);
+    }
   }
 
   .card--link:active {
@@ -210,6 +228,14 @@
     flex: 1 1 14rem;
   }
 
+  /* In a column form the 8rem basis would act as a height (about 128px) and
+     pad each field with empty space. Rows keep the basis. */
+  .auth-form > .field,
+  .settings-form > .field,
+  .save-phrase > .field {
+    flex: none;
+  }
+
   .field label,
   .field__label {
     font-size: var(--text-sm);
@@ -233,11 +259,13 @@
     transition: border-color var(--duration-fast) var(--ease-standard);
   }
 
-  .field input:hover,
-  .field select:hover,
-  .field textarea:hover,
-  .input:hover {
-    border-color: var(--color-text-muted);
+  @media (hover: hover) {
+    .field input:hover,
+    .field select:hover,
+    .field textarea:hover,
+    .input:hover {
+      border-color: var(--color-text-muted);
+    }
   }
 
   .field input:focus-visible,
@@ -285,8 +313,10 @@
       border-color var(--duration-fast) var(--ease-standard);
   }
 
-  .chip:hover {
-    background: var(--color-surface-2);
+  @media (hover: hover) {
+    .chip:hover {
+      background: var(--color-surface-2);
+    }
   }
 
   .chip--active,
@@ -334,8 +364,10 @@
       color var(--duration-fast) var(--ease-standard);
   }
 
-  .tab:hover {
-    color: var(--color-text);
+  @media (hover: hover) {
+    .tab:hover {
+      color: var(--color-text);
+    }
   }
 
   .tab[aria-current="page"],
@@ -382,11 +414,17 @@
     position: relative;
     display: flex;
     min-width: 0;
+    /* Stays a 44px-wide target when a large default font squeezes the grid. */
+    min-inline-size: var(--tap-min);
   }
 
   .segmented__option input {
     position: absolute;
     inset: 0;
+    /* WebKit does not stretch an absolutely positioned radio (a replaced
+       element) with inset alone; size it explicitly. */
+    width: 100%;
+    height: 100%;
     opacity: 0;
     margin: 0;
     cursor: pointer;
@@ -398,7 +436,7 @@
     justify-content: center;
     gap: var(--space-1);
     width: 100%;
-    min-height: calc(var(--tap-min) - 2 * var(--space-1));
+    min-height: var(--tap-min);
     padding: var(--space-1) var(--space-2);
     border-radius: calc(var(--radius-md) - 2px);
     font-size: var(--text-sm);
@@ -627,6 +665,14 @@
   .chip--removable {
     gap: var(--space-2);
     padding-right: var(--space-3);
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .filter-chips > li {
+    max-width: 100%;
+    min-width: 0;
   }
 
   .chip--removable svg {
@@ -1039,6 +1085,18 @@
   .table-scroll {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+    /* Inline-end edge shadow while more is off screen. The "local" layer is
+       card-coloured and moves with the content, so it hides the "scroll"
+       shadow once the end of the table is reached. Tokens only. */
+    background:
+      linear-gradient(to left, var(--color-surface) 30%, transparent) right center /
+        1.5rem 100% no-repeat local,
+      linear-gradient(
+          to left,
+          color-mix(in srgb, var(--shadow-color) 18%, transparent),
+          transparent
+        )
+        right center / 0.75rem 100% no-repeat scroll;
   }
 
   .data-table {
@@ -1062,6 +1120,14 @@
     white-space: nowrap;
   }
 
+  /* Row headers wrap so a long label ("Overall (fluency, vocabulary,
+     grammar)") cannot push every number off a phone. Numeric cells stay
+     nowrap. 9rem is the narrowest comfortable label column. */
+  .data-table tbody th {
+    white-space: normal;
+    min-width: 9rem;
+  }
+
   .data-table thead th {
     font-size: var(--text-xs);
     font-weight: var(--weight-semibold);
@@ -1082,6 +1148,30 @@
     color: var(--color-text-muted);
     font-size: var(--text-sm);
     line-height: var(--leading-normal);
+  }
+
+  /* First focusable element on every page: visible only while focused. */
+  .skip-link {
+    position: absolute;
+    top: var(--space-2);
+    left: var(--space-2);
+    z-index: var(--z-toast);
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap-min);
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-text);
+    border: var(--border-width) solid var(--color-border-strong);
+    box-shadow: var(--shadow-2);
+    font-weight: var(--weight-semibold);
+    text-decoration: none;
+    transform: translateY(-200%);
+  }
+
+  .skip-link:focus {
+    transform: none;
   }
 
   .visually-hidden {
@@ -1110,6 +1200,20 @@
 
     .button {
       border: 1px solid ButtonText;
+    }
+
+    /* The checked option is drawn with a background and shadow, which forced
+       colours remove. Inset, so it never overlaps the focus ring, which is
+       drawn outside the span (outline-offset 1px) and replaces this outline
+       on the focused option. */
+    .segmented__option input:checked + span {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+
+    .segmented__option input:checked:focus-visible + span {
+      outline: var(--focus-ring-width) solid Highlight;
+      outline-offset: 1px;
     }
   }
 }

@@ -117,8 +117,16 @@
     /* --- Layout ------------------------------------------------------- */
     --tap-min: 44px;
     --content-max: 44rem;
+    --content-max-data: 64rem;
     --sidebar-width: 14.5rem;
     --bottom-nav-height: 4rem;
+    /* What the fixed bottom bar covers: its height, its top border and the
+       home-indicator inset. Page padding and scroll padding use this. */
+    --bottom-bar-space: calc(
+      var(--bottom-nav-height) + var(--border-width) + env(safe-area-inset-bottom)
+    );
+    /* Where a sticky element sits above that bar. */
+    --dock-offset: calc(var(--bottom-bar-space) + var(--space-2));
     --focus-ring-width: 3px;
 
     --z-nav: 20;

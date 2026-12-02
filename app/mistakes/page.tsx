@@ -130,7 +130,7 @@ export default async function MistakesPage({
   }
 
   return (
-    <main className="shell">
+    <main className="shell shell--data">
       <header className="shell__header">
         <h1>Mistakes</h1>
         <p className="muted">
@@ -281,7 +281,7 @@ export default async function MistakesPage({
         {categories.length === 0 ? (
           <p className="muted">No mistakes recorded for this filter.</p>
         ) : (
-          <div className="table-scroll">
+          <div className="table-scroll" role="region" tabIndex={0} aria-label="Mistakes by category, scrollable">
             <table className="data-table">
               <thead>
                 <tr>

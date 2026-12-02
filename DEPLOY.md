@@ -24,9 +24,9 @@ into a chat, a commit, an issue, or a log.
 | `GEMINI_MODEL` | Model id | Currently `gemini-3.5-flash-lite`. See CLAUDE.md for why, and `npm run calibrate` before changing it. |
 | `DAILY_REQUEST_CAP` | Optional, default 40 | Combined daily cap per user across `/api/question`, `/api/evaluate` and `/api/model-answer`, per UTC day. **Admins are exempt** (since 1 Dec 2026): their daily counter is not touched, and the practice screen says "No daily limit (admin)". |
 | `BURST_REQUEST_CAP` | Optional, default 6 | Requests allowed per clock minute. Stops a stuck retry burning the day's allowance. **Applies to everyone, admins included**: it is the only per-user limit an admin has. |
-| `USER_DAILY_EVAL_CAP` | Optional, default 10 (`multi-user` branch only) | Marked answers per non-admin user per UTC day. `0` closes it for non-admins. Admins exempt. |
-| `GLOBAL_DAILY_EVAL_CAP` | Optional, default 60 (`multi-user` branch only) | Marked answers per UTC day across all non-admin users. `0` closes it. |
-| `GLOBAL_DAILY_REQUEST_CAP` | Optional, default 150 (`multi-user` branch only) | Every Gemini request per UTC day across all non-admin users. Set it below the model's free-tier daily quota minus what you expect to use yourself (admins have no daily cap, only the burst cap). `0` closes it. |
+| `USER_DAILY_EVAL_CAP` | Optional, default 10 (multi-user, on `main`) | Marked answers per non-admin user per UTC day. `0` closes it for non-admins. Admins exempt. |
+| `GLOBAL_DAILY_EVAL_CAP` | Optional, default 60 (multi-user, on `main`) | Marked answers per UTC day across all non-admin users. `0` closes it. |
+| `GLOBAL_DAILY_REQUEST_CAP` | Optional, default 150 (multi-user, on `main`) | Every Gemini request per UTC day across all non-admin users. Set it below the model's free-tier daily quota minus what you expect to use yourself (admins have no daily cap, only the burst cap). `0` closes it. |
 
 `AUTH_URL` is only needed if Vercel's inferred URL is wrong; normally leave it
 unset.
@@ -89,6 +89,8 @@ For local work, a second OAuth app with `http://localhost:3000/api/auth/callback
 ---
 
 ## 3a. The sign-in allowlist
+
+**Superseded since the multi-user merge.** No code on `main` reads `ALLOWED_GITHUB_IDS` or `ALLOWED_EMAILS` any more; sign-in is decided by `lib/auth/decide-sign-in.ts` (section 9). This section is kept for the record. Whether either variable is still set in Vercel is not known from any log.
 
 **Who gets in is decided by GitHub's numeric account id**, set in
 `ALLOWED_GITHUB_IDS`. The id never changes and the account holder cannot edit
@@ -436,21 +438,29 @@ the whole production branch for one row.
 
 ## 9. Multi-user rollout (Stages 2 to 6)
 
-**Status: written down, not run.** Nothing in this section has been executed
-against production. Production is still on `main`, 8/8 migrations
-(`0000`-`0007`), single user. The `multi-user` branch adds migration `0008`,
-sign-in by Google, GitHub or email and password, invite-only sign-up, caps,
-Settings, admin, export and deletion. Design: [`MULTI_USER.md`](MULTI_USER.md),
-especially sections 1, 5, 12 and 14.
+**Status (2 Dec 2026).** The `multi-user` branch is merged to `main` (PR #1, `e636678`), and
+the admin daily-cap exemption (`d621845`) is on `main`. **Production is at 9 of 9
+migrations, `0000`-`0008`:** `npm run smoke -- https://ieltsspeakingcoach.vercel.app` on
+2 Dec 2026 reported `schema 9/9 applied`, and the Vercel production build log printed
+`predeploy: passed: production schema in sync (9/9 migrations applied)`. Production
+deployment `dpl_Ds6g8fa91bu6zRNBiKacy3KDRPaW` serves `18e6a06` on `main`.
+
+**Not known from any log:** whether every manual step below was done (linking the owner
+account, every environment variable, the test account). Steps marked **owner to confirm**
+are exactly those. Do not treat them as done until you have checked. The steps are kept as
+written, so you can run any that turns out to be missing.
+
+The `multi-user` work adds migration `0008`, sign-in by Google, GitHub or email and
+password, invite-only sign-up, caps, Settings, admin, export and deletion. Design:
+[`MULTI_USER.md`](MULTI_USER.md), especially sections 1, 5, 12 and 14.
 
 **Do the steps in order and stop at the first failed check.** Steps 1 to 3 touch
-only the database and change nothing a visitor can see. Step 5 is the merge.
+only the database and change nothing a visitor can see. Step 5 is the merge (done; see the status above).
 
 Conventions in this section:
 
-- Commands are PowerShell, run from the root of the **`multi-user` checkout**
-  (`git branch --show-current` prints `multi-user`; that checkout contains
-  `0008`, `main` does not).
+- Commands are PowerShell, run from the root of a checkout of `main` (it now contains
+  `0008` and the multi-user code).
 - Never paste a connection string into a chat, an issue, a command line or a
   `Read-Host` label. Use the masked prompt below.
 - **Vercel environment changes take effect only in a new deployment.** After
@@ -481,6 +491,8 @@ is already set, so the shell value wins over `.env.local` (which points at
 
 ### Step 1. Snapshot production
 
+**Status: owner to confirm.** Not visible in any log whether the snapshot branch `before-0008-multi-user` was taken.
+
 The point-in-time restore window on this project is **6 hours**
 (`history_retention_seconds = 21600`). A branch you create now is the only real
 safety net for anything you notice later than that.
@@ -498,6 +510,8 @@ Delete the branch only after the rollout has been stable for a while (days, not
 hours). Remember it holds a full copy of your data.
 
 ### Step 2. Apply migration `0008`
+
+**Status: applied.** Production is at 9/9 (smoke and build log, 2 Dec 2026). Not recorded: when, or whether it was applied after a snapshot.
 
 ```powershell
 # (masked prompt from above first; this must be production)
@@ -537,6 +551,8 @@ transaction. Everything else in `0008` is additive.
   would create a second `users` row instead of failing.
 
 ### Step 3. Link your existing account and make it admin
+
+**Status: owner to confirm.** Nothing in the logs shows whether `scripts/link-owner-account.mts --apply` was run against production.
 
 Without this, the first sign-in after the merge is "a new account in closed
 mode" and is refused (`MULTI_USER.md` section 14).
@@ -614,6 +630,8 @@ leave the empty one alone for now.
 
 ### Step 4. Google OAuth client and email
 
+**Status: owner to confirm.** Not visible from any log.
+
 **Google sign-in** (Google Cloud console, a project of your choice):
 
 1. **APIs & Services → OAuth consent screen.**
@@ -663,6 +681,8 @@ somewhere private (a password manager), not in this repo. If Google refuses to
 create an App Password, 2-Step Verification is not on.
 
 ### Step 5. Environment variables, merge, sign in
+
+**Status: the merge is done** (PR #1 is in `main`, and production serves `18e6a06`). **The environment variables are owner to confirm**, and so is the sign-in.
 
 **Vercel → Settings → Environment Variables, Production only** (names here; you
 type the values):
@@ -729,6 +749,8 @@ dashboard is a trap.
 
 ### Step 6. Test account, end to end
 
+**Status: owner to confirm.** Not visible from any log.
+
 1. **/admin → Invites → create one invite**: max uses **1**, a short expiry
    (1 day). **Copy the code when it appears; it is shown once** and only a hash
    is stored.
@@ -786,6 +808,8 @@ dashboard is a trap.
     counts with step 3.
 
 ### Step 7. Open sign-ups by invite
+
+**Status: owner to confirm.** Not visible from any log; the privacy page's Gemini-terms placeholder must be filled in first.
 
 Only after step 6 passed in full: set `SIGNUP_MODE=invite` (Production), then
 **redeploy**. **Check:** an invite code now works at `/signup`, and a signup with
@@ -902,3 +926,114 @@ From Stages 4 and 5:
   that sign-out is not clipped and the bottom bar takes over below the limit.
 - No signed-in page (Settings, admin, home with the first-run notice, practice)
   has been rendered at any width or theme.
+
+---
+
+## 10. Responsive pass rollout (branch `responsive-pass`)
+
+**Status: written down, not run.** Nothing in this section has been executed. The branch
+is not merged and not deployed. It changes CSS, a few components and the tests. It adds **no
+migration, no schema change and no API change**, and it needs no new environment variable.
+
+`playwright` (1.65.1) and `esbuild` (0.25.12) are added as **devDependencies**, pinned
+exactly. They have no install scripts, so a Vercel build downloads no browsers, and they are
+not part of the deployed bundle. They are used only by `npm run sweep`, which is local.
+
+Commands are PowerShell, run from the root of the `responsive-pass` checkout
+(`git branch --show-current` prints `responsive-pass`).
+
+### Step 1. Local checks
+
+```powershell
+npm run lint; npm run typecheck; npm run test
+```
+
+On 2 Dec 2026 this gave 998 offline tests (`DATABASE_URL` empty) and 1118 against the `dev`
+branch, 0 failed. Run it again yourself; trust your run, not this line.
+
+Optional, and only if you want to see the measurements yourself (needs a build first and a
+one-off browser download, on your machine only):
+
+```powershell
+npm run build
+npx playwright install chromium webkit firefox
+npm run sweep
+```
+
+The sweep starts its own server on 127.0.0.1 with the database, Gemini and Gmail variables
+blanked, and refuses to run if `VERCEL_ENV` is set. Output goes to the gitignored `.sweep/`.
+It is not part of `npm run test`. Do not set `DATABASE_URL` or `VERCEL_ENV` in the window you
+run it from.
+
+**Check:** lint, typecheck and tests all exit 0.
+
+### Step 2. Check production's schema
+
+There is no migration on this branch, but the build gate still runs on every production
+build, so confirm production is in step with `drizzle/` first. Use the masked prompt from
+section 9 (never paste a connection string):
+
+```powershell
+$s = Read-Host "Production connection string" -AsSecureString
+$env:DATABASE_URL = [Runtime.InteropServices.Marshal]::PtrToStringAuto(
+  [Runtime.InteropServices.Marshal]::SecureStringToBSTR($s))
+npm run db:check
+Remove-Item Env:\DATABASE_URL
+```
+
+**Check:** `in sync (N/N applied)`, where N is the number of migrations in `drizzle/` on this
+branch. That is 9 here (`0000` to `0008`), so it must say `9/9`. If production is behind,
+the build is refused by design. Finish section 9 step 2 first; do not use `SKIP_DB_CHECK`.
+
+### Step 3. Merge through a pull request
+
+```powershell
+git push -u origin responsive-pass
+gh pr create --base main --head responsive-pass --title "Responsive pass" --body "CSS, components and tests only. No migration. See DEPLOY.md section 10."
+```
+
+Review the diff on GitHub, then merge it there. Merging deploys to production.
+
+### Step 4. Read the Vercel build log
+
+Vercel -> Deployments -> the new production deployment -> **Build Logs**. Search `predeploy:`.
+
+**Check:**
+- `passed: production schema in sync (9/9 migrations applied).`
+- The install step downloaded no browser (no `Downloading Chromium`, `Downloading Webkit`
+  or `Downloading Firefox` lines).
+- The build finished and the deployment shows Ready.
+
+### Step 5. Anonymous smoke test
+
+```powershell
+npm run smoke -- https://ieltsspeakingcoach.vercel.app
+```
+
+**Check:** every row says PASS and the exit code is 0.
+
+### Step 6. The by-hand device checklist
+
+Work through sections **R1 to R5** of [`UI_CHECKLIST.md`](UI_CHECKLIST.md): iPhone Safari,
+an Android phone in Chrome, an iPad, a laptop in Chrome and Firefox with the keyboard only,
+and Windows forced colours. **None of these has been run on any real device.** The sweep
+measured only a local headless browser. The ones most worth doing first are R1.1 (the level
+meter on iPhone Safari), R1.3 and R1.4 (the on-screen keyboard), R1.5 (rotation during a
+recording) and R4.1 (the skip link). Write down what fails, with the device and the exact
+step number.
+
+### Step 7. Rollback
+
+There is no migration and no data change, so rollback is code only.
+
+- **Fast:** section 6. Vercel -> Deployments -> the last good deployment -> **Promote to
+  Production**. It does not rebuild.
+- **Clean:** revert the merge commit and push it through a pull request.
+
+```powershell
+git switch main
+git pull
+git revert -m 1 <merge-commit-hash>
+```
+
+Nothing in the database needs undoing, and the schema gate is unaffected.

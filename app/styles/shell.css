@@ -11,18 +11,18 @@
  *
  * 38rem is ARITHMETIC from the CSS values, not a measurement in a browser.
  * Worst case is an admin (9 links) at the tightest band, labels hidden:
- *   sidebar padding        8 + 8               = 16
- *   brand (27.9 + 4 + 4)                       = 35.9
+ *   sidebar padding        4 + 4               = 8
+ *   brand (min-height, tap target)             = 44
  *   Home, Practise: 2 x 44 + 2 gap             = 90
  *   Review list: 6 x 44 + 5 x 2 gap            = 274
  *   footer: border 1 + padding 8 + Settings 44 + gap 4
- *           + theme switch stacked 48.4 + gap 4 + sign-out 44 = 153.4
+ *           + theme switch stacked 52 + gap 4 + sign-out 44 = 157
  *   gaps between the four sidebar children: 3 x 4 = 12
- *   total                                      = 581.3px
- * Plus a 24px safety margin = 605.3px = 37.83rem, rounded up to 38rem (608px).
- * Heights between 38rem and 44rem use that tight band; 44 to 48rem use the
- * compact band (needs 667.9px); above 48rem (768px) the full spacing (731.9px)
- * fits. Re-do the sum if a link, the theme switch or a spacing token changes.
+ *   total                                      = 585.0px (member 539.0)
+ * Margin to the 608px floor: 23.0px. 38rem (608px) is unchanged.
+ * Heights 38-44rem use that tight band; 44 to 48rem the compact band
+ * (671.6px, 32.4 spare at 704); above 768px the full spacing (735.6px).
+ * Re-do the sum if a link, the theme switch or a spacing token changes.
  *
  * Every media query that chooses between the two layouts uses exactly
  *   sidebar:     (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px)
@@ -53,7 +53,15 @@
 
   /* Room for the fixed bottom bar, plus the iOS home-indicator inset. */
   .app:has(> .nav) .app__content {
-    padding-bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
+    padding-bottom: var(--bottom-bar-space);
+  }
+
+  /* Scrolling a focused control or scrollIntoView() into place must stop
+     above the fixed bottom bar, not under it. Same pair as below. */
+  @media (max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px) {
+    html {
+      scroll-padding-bottom: calc(var(--bottom-bar-space) + var(--space-3));
+    }
   }
 
   @media (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px) {
@@ -73,9 +81,19 @@
     width: 100%;
     max-width: var(--content-max);
     margin: 0 auto;
-    padding: var(--space-5) var(--space-4) var(--space-7);
-    padding-left: max(var(--space-4), env(safe-area-inset-left));
-    padding-right: max(var(--space-4), env(safe-area-inset-right));
+    /* The single content column, and the size container ("page") for the
+       home grid and part list. Its width is already set by width: 100%, so
+       nothing here depends on its content.
+       CAUTION: container-type: inline-size applies layout, style and
+       inline-size containment, so .shell is a containing block for fixed and
+       absolute descendants and forms a stacking context. Never put a
+       position: fixed overlay inside .shell; use <dialog> (top layer) or
+       render it outside. .nav is a sibling, outside it. */
+    container: page / inline-size;
+    --shell-pad: var(--space-4);
+    padding-block: var(--space-5) var(--space-7);
+    padding-left: max(var(--shell-pad), env(safe-area-inset-left));
+    padding-right: max(var(--shell-pad), env(safe-area-inset-right));
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
@@ -83,8 +101,19 @@
 
   @media (min-width: 48rem) {
     .shell {
-      padding: var(--space-7) var(--space-6);
+      --shell-pad: var(--space-6);
+      padding-block: var(--space-7);
     }
+  }
+
+  /* Data pages (progress, weekly, mistakes): wide enough for the tables,
+     with running prose kept to a readable line length. */
+  .shell--data {
+    max-width: var(--content-max-data);
+  }
+
+  .shell--data p {
+    max-width: 70ch;
   }
 
   .shell--centred {
@@ -141,7 +170,7 @@
     height: 100%;
     min-height: var(--tap-min);
     color: var(--color-text-muted);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: var(--weight-medium);
     text-decoration: none;
     position: relative;
@@ -225,6 +254,7 @@
     font-weight: var(--weight-semibold);
     text-decoration: none;
     border-radius: var(--radius-md);
+    min-height: var(--tap-min);
   }
 
   .nav__brand svg {
@@ -272,9 +302,11 @@
     flex: none;
   }
 
-  .nav__link:hover {
-    background: var(--color-surface-2);
-    color: var(--color-text);
+  @media (hover: hover) {
+    .nav__link:hover {
+      background: var(--color-surface-2);
+      color: var(--color-text);
+    }
   }
 
   .nav__link[aria-current="page"],
@@ -340,6 +372,58 @@
     border-top: var(--border-width) solid var(--color-border);
   }
 
+  /*
+   * The More sheet in short bottom-bar windows. Admin has five links, and the
+   * full sheet is about 541px tall, so it scrolled inside a 325px window.
+   * Nested in the bottom-bar query; the inner condition is the one the dock
+   * uses (landscape, or a narrow portrait phone under 2:1).
+   *   Links in two columns: 3 rows x 44 + 2 x 4 gap = 140 (member: 92).
+   *   Portrait, stacked: 16 pad + 44 header + 8 + 140 + 8 + theme 65
+   *     + 8 + sign-out 57 + 16 pad = 362px, so it fits 320x460 (412 available).
+   *   Landscape: theme and sign-out share a row, 16 + 44 + 8 + 140 + 8 + 65
+   *     + 16 = 297px, so it fits 667x375 (327 available) and 844x390 (342).
+   * Every option stays 44px; "Theme" is still announced by the legend.
+   */
+  @media (max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px) {
+    @media (orientation: landscape), (max-width: 30rem) and (min-aspect-ratio: 1/2) {
+      .dialog--sheet .dialog__body {
+        gap: var(--space-2);
+        padding: var(--space-4);
+      }
+
+      .more-sheet__list {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-1);
+      }
+
+      .more-sheet__section {
+        gap: 0;
+        padding-top: var(--space-3);
+      }
+
+      .more-sheet__section .nav__group-label {
+        display: none;
+      }
+    }
+
+    /* Sharing a row needs about 344px (three 44px options per column), so a
+       zoomed 320px window keeps the stacked layout. */
+    @media (orientation: landscape) and (min-width: 22rem) {
+      .dialog--sheet .dialog__body {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: var(--space-4);
+        align-items: start;
+      }
+
+      .dialog--sheet .dialog__header,
+      .more-sheet__list {
+        grid-column: 1 / -1;
+      }
+    }
+  }
+
   /* Placed after the base nav rules on purpose: at equal specificity the
      later rule wins, so these must come last to tighten anything. */
   /* Short windows, e.g. a laptop with the browser's toolbars showing. */
@@ -368,17 +452,13 @@
       display: none;
     }
 
-    .nav__brand {
-      padding-block: var(--space-1);
-    }
-
     .nav__sidebar,
     .nav__footer {
       gap: var(--space-1);
     }
 
     .nav__sidebar {
-      padding-block: var(--space-2);
+      padding-block: var(--space-1);
     }
 
     .nav__footer {

@@ -276,6 +276,7 @@ function baseOptions(theme: Theme, series: ScorePoint[], min: number, max: numbe
     plugins: {
       legend: {
         display: true,
+        position: "bottom" as const,
         labels: { color: theme.text, boxWidth: 12, usePointStyle: true },
       },
       tooltip: {
@@ -296,7 +297,7 @@ function baseOptions(theme: Theme, series: ScorePoint[], min: number, max: numbe
       y: {
         min,
         max,
-        ticks: { color: theme.muted, stepSize: 0.5 },
+        ticks: { color: theme.muted, stepSize: 0.5, maxTicksLimit: 9 },
         grid: { color: theme.grid },
         title: { display: true, text: "Estimated band", color: theme.muted },
       },
@@ -527,7 +528,7 @@ function ScoreTable({
 
       {open ? (
         <>
-          <div className="table-scroll">
+          <div className="table-scroll" role="region" tabIndex={0} aria-label="Scores for every answer, scrollable">
             <table className="data-table">
               <caption>
                 Individual estimates per answer, newest last. All figures are AI

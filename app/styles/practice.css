@@ -20,6 +20,9 @@
 
   .practice-page__header {
     display: flex;
+    /* At a large default font the title and Leave session no longer fit one
+       row at 320px; the button drops below the title instead of overflowing. */
+    flex-wrap: wrap;
     align-items: flex-start;
     justify-content: space-between;
     gap: var(--space-3);
@@ -94,6 +97,68 @@
   @media (max-width: 30rem) {
     .practice__actions .button {
       width: 100%;
+    }
+  }
+
+  /*
+   * Short windows (same nested trigger as the compact dock): a sticky dock
+   * leaves the question only what the header above it does not take, and at
+   * 844x390 the header took about 231px. This brings the question box top to
+   * about 116px at 667x375 and 844x390 (about 146px at 320 wide, where the
+   * note wraps), so a 74px idle dock leaves it more than 96px.
+   *   shell top padding 8 + header row 44 + gap 8 + note 16 + gap 8
+   *   + status row 24 + gap 8 = 116
+   * The step dots are aria-hidden and repeat "Question 2 of 4", so hiding
+   * them loses nothing. The Leave session button keeps its 44px.
+   */
+  @media (max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px) {
+    @media (orientation: landscape), (max-width: 30rem) and (min-aspect-ratio: 1/2) {
+      .shell:has(> .practice-page__header) {
+        padding-block-start: var(--space-2);
+        gap: var(--space-2);
+      }
+
+      .practice-page__header .shell__header {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0 var(--space-3);
+      }
+
+      .practice-page__header h1 {
+        font-size: var(--text-lg);
+      }
+
+      .practice-page__note {
+        margin-top: 0;
+        font-size: var(--text-xs);
+        line-height: var(--leading-snug);
+      }
+
+      .practice {
+        gap: var(--space-2);
+      }
+
+      .practice__header {
+        gap: var(--space-2);
+      }
+
+      .practice__steps {
+        display: none;
+      }
+
+      .practice__header .status {
+        min-height: 1.5rem;
+      }
+
+      .practice__usage {
+        margin-top: calc(-1 * var(--space-2));
+      }
+
+      .practice .question-sheet,
+      .practice .cue-card {
+        padding: var(--space-3) var(--space-4);
+      }
     }
   }
 
@@ -315,6 +380,12 @@
     color: var(--color-text-muted);
   }
 
+  /* The one-line "Audio is never saved." is for compact docks only. The full
+     hint stays in the DOM in every case, so a screen reader always gets it. */
+  .dock__hint-short {
+    display: none;
+  }
+
   /*
    * On phones the dock stays in the thumb zone while a long cue card scrolls
    * above it, sitting on top of the bottom bar rather than behind it. The
@@ -324,9 +395,82 @@
   @media (max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px) {
     .dock {
       position: sticky;
-      bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom) + var(--space-2));
+      bottom: var(--dock-offset);
       z-index: var(--z-sticky);
       box-shadow: var(--shadow-2);
+    }
+
+    /*
+     * Compact idle dock. The question needs room above a sticky dock, and the
+     * full one (about 234-278px) covers it on a phone held sideways or a short
+     * portrait phone. Nested inside the bottom-bar query so it can never reach
+     * the sidebar layout. The inner condition is "landscape, or a narrow
+     * portrait phone whose height is under twice its width", which is every
+     * short bottom-bar window (844x390, 667x375, 320x568, 320x460, 360x640)
+     * and not a tall 20:9 phone. It avoids a height clause on purpose: the
+     * layout-pair test allows height queries only as the shared pair.
+     * Arithmetic: border 2 + padding 8 + 8 + record row 56 = 74px.
+     */
+    @media (orientation: landscape), (max-width: 30rem) and (min-aspect-ratio: 1/2) {
+      .dock:not(.dock--recording) {
+        display: grid;
+        grid-template-columns: auto minmax(5rem, 1fr);
+        align-items: center;
+        column-gap: var(--space-3);
+        padding: var(--space-2) var(--space-4);
+      }
+
+      /* A mic error puts an alert in the recorder; give it the full width. */
+      .dock:not(.dock--recording):has(> .recorder > .alert) {
+        display: flex;
+      }
+
+      .dock:not(.dock--recording) .recorder {
+        width: auto;
+        align-items: flex-start;
+      }
+
+      .dock:not(.dock--recording):has(> .recorder > .alert) .recorder {
+        width: 100%;
+      }
+
+      .dock .record-button {
+        flex-direction: row;
+        gap: var(--space-3);
+        padding: 0;
+        text-align: left;
+      }
+
+      .dock .record-button__disc {
+        width: 3.5rem;
+        height: 3.5rem;
+        box-shadow: 0 0 0 4px var(--color-danger-soft);
+      }
+
+      .dock .record-button__disc svg {
+        width: 1.5rem;
+        height: 1.5rem;
+      }
+
+      .dock .dock__hint {
+        text-align: left;
+        font-size: var(--text-xs);
+      }
+
+      .dock .dock__hint-short {
+        display: inline;
+      }
+
+      /* Same declarations as .visually-hidden: out of sight, still read. */
+      .dock .dock__hint-long {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
     }
   }
 
@@ -373,8 +517,10 @@
     height: 2rem;
   }
 
-  .record-button:hover .record-button__disc {
-    box-shadow: 0 0 0 10px var(--color-danger-soft);
+  @media (hover: hover) {
+    .record-button:hover .record-button__disc {
+      box-shadow: 0 0 0 10px var(--color-danger-soft);
+    }
   }
 
   .record-button:active:not(:disabled) .record-button__disc {
@@ -535,6 +681,9 @@
 
     .dock--recording .level-meter {
       grid-area: meter;
+      /* Shrink and clip inside its grid area at any font size. */
+      min-width: 0;
+      overflow: hidden;
       height: 1.5rem;
       gap: 4px;
     }
@@ -556,12 +705,118 @@
       grid-area: stop;
       width: auto;
       min-height: var(--tap-min);
-      padding: var(--space-2) var(--space-4);
+      padding: var(--space-2) var(--space-3);
       font-size: var(--text-sm);
+      /* Never narrower than its one-line label. Buttons wrap by default, and
+         an auto grid column then shrinks to the longest word ("submit"),
+         stacking the label into a tall column. The alert and the status give
+         way instead. */
+      white-space: nowrap;
     }
 
     .dock--recording .recording > .alert {
       grid-column: 1 / -1;
+    }
+
+    /*
+     * Short windows: one row instead of three. Status, meter and Stop sit
+     * side by side with the progress line under them.
+     * Arithmetic: border 2 + padding 8 + 8 + row 46 + gap 8 + track 6 = 78px
+     * (about 102px with the one-line soft-limit alert).
+     * A narrow phone (under 22.5rem) has no room for the meter beside Stop,
+     * so there it keeps its own row, made thin: 2 + 16 + 46 + 4 + 16 + 4 + 6
+     * = 94px.
+     */
+    @media (orientation: landscape), (max-width: 30rem) and (min-aspect-ratio: 1/2) {
+      .dock--recording {
+        /* 4px, not 8: at 667x375 the 8px version left the question 95.4px
+           visible against a 96px floor. The Stop button stays 44px. */
+        padding: var(--space-1) var(--space-4);
+      }
+
+      .dock--recording .recording {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas:
+          "status meter stop"
+          "track track track";
+        gap: var(--space-2) var(--space-3);
+      }
+
+      .dock--recording .level-meter {
+        min-width: 0;
+        overflow: hidden;
+      }
+
+      .dock--recording .recording > .alert {
+        padding: var(--space-1) var(--space-3);
+        font-size: var(--text-xs);
+        line-height: var(--leading-snug);
+      }
+
+      /* The soft-limit alert takes the meter's place instead of adding a
+         row, so passing two minutes does not make the dock taller. */
+      /* Portrait: Status and Stop are about 250px together, so beside them
+         the alert would get 52px at 390 (a tall column of broken lines). It
+         takes its own row: 2 + 8 + 46 + 8 + 24 + 8 + 6 = about 102px, and
+         two lines at 390 make it about 118px. */
+      .dock--recording .recording:has(> .alert) {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+          "status stop"
+          "alert alert"
+          "track track";
+      }
+
+      .dock--recording .recording:has(> .alert) .level-meter {
+        display: none;
+      }
+
+      .dock--recording .recording > .alert {
+        grid-area: alert;
+      }
+
+      /* Landscape has the width: alert beside status and Stop, one line
+         (about 330px of text against about 330px of column at 667). */
+      @media (orientation: landscape) {
+        .dock--recording .recording:has(> .alert) {
+          grid-template-columns: auto minmax(0, 1fr) auto;
+          grid-template-areas:
+            "status alert stop"
+            "track track track";
+        }
+      }
+    }
+
+    @media (max-width: 22.5rem) {
+      .dock--recording .recording {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+          "status stop"
+          "meter meter"
+          "track track";
+        gap: var(--space-1) var(--space-2);
+      }
+
+      .dock--recording .level-meter {
+        height: 1rem;
+      }
+
+      /* Alert on its own row, tightened so the dock stays under about 110px:
+         row gap 4 -> 2 (saves 4px over two gaps) and alert line-height 1.35
+         -> 1.2 (two lines save about 4px). Text, role and the 44px Stop
+         button are unchanged. */
+      .dock--recording .recording:has(> .alert) {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+          "status stop"
+          "alert alert"
+          "track track";
+        row-gap: 0.125rem;
+      }
+
+      .dock--recording .recording > .alert {
+        line-height: 1.2;
+      }
     }
   }
 
@@ -722,6 +977,13 @@
      ===================================================================== */
 
   .result {
+    /* Size container for the criteria columns: they follow the card's own
+       width, not the viewport (the sidebar takes 232px of it).
+       CAUTION: inline-size containment also applies layout containment, so
+       .result is a containing block for fixed and absolute descendants and a
+       stacking context. Never place a position: fixed overlay inside it; use
+       <dialog> (top layer) or render it elsewhere. */
+    container: result / inline-size;
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
@@ -823,7 +1085,8 @@
 
   .score-hero__facts {
     display: flex;
-    gap: var(--space-5);
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-5);
   }
 
   .score-hero__facts > div {
@@ -856,7 +1119,7 @@
     gap: var(--space-3);
   }
 
-  @media (min-width: 40rem) {
+  @container result (min-width: 34rem) {
     .criteria {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
@@ -891,6 +1154,12 @@
     align-items: baseline;
     justify-content: space-between;
     gap: var(--space-2);
+  }
+
+  /* The indicator's badge ("Indicator only, not a band") may wrap here
+     rather than push the card wider at 320px. */
+  .criterion__head .badge {
+    white-space: normal;
   }
 
   .criterion__label {
@@ -962,6 +1231,10 @@
     flex-wrap: wrap;
     align-items: center;
     gap: var(--space-2);
+  }
+
+  .indicator__value .badge {
+    white-space: normal;
   }
 
   .indicator__number {
@@ -1193,6 +1466,9 @@
 
   .save-button {
     margin-left: calc(-1 * var(--space-3));
+    /* .button--tiny is nowrap; at a large font the label would push past the
+       card, so this one may wrap. */
+    white-space: normal;
   }
 
   .saved-note {
@@ -1313,7 +1589,22 @@
 
   .compare__groups {
     display: grid;
+    /* An implicit auto column grows to its widest unbreakable content and
+       pushed the page wider than 320px at a large font. */
+    grid-template-columns: minmax(0, 1fr);
     gap: var(--space-3);
+  }
+
+  .compare__group .badge {
+    white-space: normal;
+  }
+
+  /* Belt and braces against a flex or grid parent growing past 320px. */
+  .compare,
+  .compare__group,
+  .compare .table-scroll {
+    min-width: 0;
+    max-width: 100%;
   }
 
   .compare__group {

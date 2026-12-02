@@ -102,22 +102,31 @@
     position: relative;
     /* A fixed height is required: Chart.js with maintainAspectRatio false
        measures its container, and one that sizes to content collapses. */
-    height: 18rem;
+    height: min(18rem, 60dvh);
+    min-height: 12rem;
     margin: var(--space-2) 0;
   }
 
   .chart--short {
-    height: 12rem;
+    height: min(12rem, 45dvh);
+    min-height: 9rem;
   }
 
   @media (max-width: 30rem) {
     .chart {
-      height: 14rem;
+      height: min(14rem, 60dvh);
     }
 
     .chart--short {
-      height: 10rem;
+      height: min(10rem, 45dvh);
     }
+  }
+
+  /* An inline link is one box, so its centre is on the link even when the
+     line it sits on is full (a wrapped link has a centre in the gap). */
+  .mistakes li a {
+    display: inline-block;
+    white-space: nowrap;
   }
 
   /* =====================================================================
@@ -357,6 +366,8 @@
     display: inline-flex;
     align-items: center;
     min-height: var(--tap-min);
+    /* "Terms" is only about 38px wide; the text stays start-aligned. */
+    min-inline-size: var(--tap-min);
     text-decoration: underline;
     text-underline-offset: 0.2em;
   }

@@ -46,3 +46,11 @@ next-env.d.ts
 
 # test build output
 /.testbuild/
+
+# responsive sweep (RESPONSIVE_PLAN.md D-v item 7): local output, fixtures and any
+# owner-created session state. Never committed.
+/.auth/
+/.sweep/
+/test-results/
+/playwright-report/
+*.har

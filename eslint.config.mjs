@@ -16,6 +16,8 @@ const eslintConfig = defineConfig([
     // CommonJS tells us nothing the sources have not already been checked for.
     ".calibration/**",
     ".testbuild/**",
+    // Generated fixture pages and bundles of the responsive sweep (gitignored).
+    ".sweep/**",
   ]),
 ]);
 
