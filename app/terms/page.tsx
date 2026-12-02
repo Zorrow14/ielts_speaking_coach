@@ -84,7 +84,7 @@ export default function TermsPage() {
 
       <section className="legal__section" aria-labelledby="contact">
         <h2 id="contact">Contact</h2>
-        <p>[Owner: add a contact address]</p>
+        <p>htetaunglwin223@gmail.com</p>
       </section>
     </main>
   );

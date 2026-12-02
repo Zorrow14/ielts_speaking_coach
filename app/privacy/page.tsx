@@ -199,7 +199,7 @@ export default function PrivacyPage() {
 
       <section className="legal__section" aria-labelledby="contact">
         <h2 id="contact">Contact</h2>
-        <p>[Owner: add a contact address]</p>
+        <p>htetaunglwin223@gmail.com</p>
         <p className="muted">
           See also the <Link href="/terms">terms of use</Link>.
         </p>
