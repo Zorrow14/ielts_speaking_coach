@@ -467,7 +467,7 @@ async function startNext(): Promise<void> {
     if (child.exitCode !== null || /EADDRINUSE/.test(log)) {
       die(`our Next server did not take the port (it exited or reported it in use). See ${logName}.`);
     }
-    if (/Ready/.test(log)) break;
+    if (/\bReady\b/.test(log)) break;
     if (Date.now() > deadline) die(`the Next server never reported ready. See ${logName}.`);
     await new Promise((resolve) => setTimeout(resolve, 250));
   }
