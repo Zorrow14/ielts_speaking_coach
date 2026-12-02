@@ -101,6 +101,9 @@ export default async function RootLayout({
     >
       <body>
         <div className="app">
+          <a className="skip-link" href="#main-content">
+            Skip to content
+          </a>
           <Nav initialTheme={choice} signedIn={signedIn} isAdmin={isAdmin} />
           <div className="app__content" id="main-content" tabIndex={-1}>
             {children}

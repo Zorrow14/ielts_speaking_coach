@@ -963,7 +963,11 @@
 
   .result {
     /* Size container for the criteria columns: they follow the card's own
-       width, not the viewport (the sidebar takes 232px of it). */
+       width, not the viewport (the sidebar takes 232px of it).
+       CAUTION: inline-size containment also applies layout containment, so
+       .result is a containing block for fixed and absolute descendants and a
+       stacking context. Never place a position: fixed overlay inside it; use
+       <dialog> (top layer) or render it elsewhere. */
     container: result / inline-size;
     display: flex;
     flex-direction: column;

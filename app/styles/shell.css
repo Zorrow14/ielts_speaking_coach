@@ -82,8 +82,13 @@
     max-width: var(--content-max);
     margin: 0 auto;
     /* The single content column, and the size container ("page") for the
-       home grid and part list. Inline-size containment only: its width is
-       already set by width: 100%, so nothing here depends on its content. */
+       home grid and part list. Its width is already set by width: 100%, so
+       nothing here depends on its content.
+       CAUTION: container-type: inline-size applies layout, style and
+       inline-size containment, so .shell is a containing block for fixed and
+       absolute descendants and forms a stacking context. Never put a
+       position: fixed overlay inside .shell; use <dialog> (top layer) or
+       render it outside. .nav is a sibling, outside it. */
     container: page / inline-size;
     --shell-pad: var(--space-4);
     padding-block: var(--space-5) var(--space-7);
