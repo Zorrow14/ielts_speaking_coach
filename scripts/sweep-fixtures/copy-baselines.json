@@ -1,11 +1,11 @@
 {
-  "app/mistakes/page.tsx": "811baacc3f1f1cf6",
+  "app/mistakes/page.tsx": "291c88bba524059c",
   "app/page.tsx": "e5fd1936328da720",
-  "app/progress/page.tsx": "cb34dc70ca0d5b15",
+  "app/progress/page.tsx": "694f1a805fcf1fb3",
   "app/settings/page.tsx": "6d38078f799af81b",
   "app/vocab/page.tsx": "46530c77d87452f7",
   "app/vocab/review/page.tsx": "6db3edd32713c2ae",
-  "app/weekly/page.tsx": "08a3d83dc13db62a",
-  "components/PracticeSession.tsx": "29a2662905aeb75f",
+  "app/weekly/page.tsx": "f230d05d060c1ec2",
+  "components/PracticeSession.tsx": "4f8757de8e8ff9fb",
   "components/Recorder.tsx": "6c1525d0ea8ed5d1"
 }

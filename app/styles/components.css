@@ -1061,6 +1061,18 @@
   .table-scroll {
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
+    /* Inline-end edge shadow while more is off screen. The "local" layer is
+       card-coloured and moves with the content, so it hides the "scroll"
+       shadow once the end of the table is reached. Tokens only. */
+    background:
+      linear-gradient(to left, var(--color-surface) 30%, transparent) right center /
+        1.5rem 100% no-repeat local,
+      linear-gradient(
+          to left,
+          color-mix(in srgb, var(--shadow-color) 18%, transparent),
+          transparent
+        )
+        right center / 0.75rem 100% no-repeat scroll;
   }
 
   .data-table {
@@ -1082,6 +1094,14 @@
     text-align: left;
     border-bottom: var(--border-width) solid var(--color-border);
     white-space: nowrap;
+  }
+
+  /* Row headers wrap so a long label ("Overall (fluency, vocabulary,
+     grammar)") cannot push every number off a phone. Numeric cells stay
+     nowrap. 9rem is the narrowest comfortable label column. */
+  .data-table tbody th {
+    white-space: normal;
+    min-width: 9rem;
   }
 
   .data-table thead th {

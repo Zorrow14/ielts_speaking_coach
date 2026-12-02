@@ -197,7 +197,7 @@ export default function RetryComparison({ answerId }: { answerId: string }) {
         </p>
       </header>
 
-      <div className="table-scroll">
+      <div className="table-scroll" role="region" tabIndex={0} aria-label="First attempt compared with this one, scrollable">
         <table className="compare__table">
           <caption className="visually-hidden">
             Band estimates for each attempt at this question, with the change

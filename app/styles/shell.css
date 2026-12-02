@@ -101,6 +101,16 @@
     }
   }
 
+  /* Data pages (progress, weekly, mistakes): wide enough for the tables,
+     with running prose kept to a readable line length. */
+  .shell--data {
+    max-width: var(--content-max-data);
+  }
+
+  .shell--data p {
+    max-width: 70ch;
+  }
+
   .shell--centred {
     min-height: 100dvh;
     justify-content: center;
@@ -390,7 +400,9 @@
       }
     }
 
-    @media (orientation: landscape) {
+    /* Sharing a row needs about 344px (three 44px options per column), so a
+       zoomed 320px window keeps the stacked layout. */
+    @media (orientation: landscape) and (min-width: 22rem) {
       .dialog--sheet .dialog__body {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));

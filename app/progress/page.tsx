@@ -61,7 +61,7 @@ export default async function ProgressPage({
   ]);
 
   return (
-    <main className="shell">
+    <main className="shell shell--data">
       <header className="shell__header">
         <h1>Progress</h1>
         <p className="muted">
@@ -168,7 +168,7 @@ function BaselineCard({
         </p>
       ) : null}
 
-      <div className="table-scroll">
+      <div className="table-scroll" role="region" tabIndex={0} aria-label="Average scores by criterion, scrollable">
         <table className="data-table">
           <thead>
             <tr>

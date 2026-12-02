@@ -117,6 +117,7 @@
     /* --- Layout ------------------------------------------------------- */
     --tap-min: 44px;
     --content-max: 44rem;
+    --content-max-data: 64rem;
     --sidebar-width: 14.5rem;
     --bottom-nav-height: 4rem;
     /* What the fixed bottom bar covers: its height, its top border and the

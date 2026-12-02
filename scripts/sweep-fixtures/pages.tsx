@@ -665,7 +665,7 @@ export function makeFixtures(ctx: Ctx): Fixture[] {
               <h2>Baseline vs now</h2>
               <p className="estimate-note">AI estimates, not official IELTS bands.</p>
               <p className="muted">Your first 5 marked answers against your most recent 5.</p>
-              <div className="table-scroll">
+              <div className="table-scroll" role="region" tabIndex={0} aria-label="Average scores by criterion, scrollable">
                 <table className="data-table">
                   <thead>
                     <tr>
@@ -723,7 +723,7 @@ export function makeFixtures(ctx: Ctx): Fixture[] {
             <h2>This week vs last week vs baseline</h2>
             <p className="estimate-note">AI estimates, not official IELTS bands.</p>
             <p className="muted">This week: 9 answers. Last week: 4. Baseline: your first 5 ever.</p>
-            <div className="table-scroll">
+            <div className="table-scroll" role="region" tabIndex={0} aria-label="Weekly scores by criterion, scrollable">
               <table className="data-table">
                 <thead>
                   <tr>
@@ -895,7 +895,7 @@ export function makeFixtures(ctx: Ctx): Fixture[] {
 
           <section className="card">
             <h2>By category</h2>
-            <div className="table-scroll">
+            <div className="table-scroll" role="region" tabIndex={0} aria-label="Mistakes by category, scrollable">
               <table className="data-table">
                 <thead>
                   <tr>

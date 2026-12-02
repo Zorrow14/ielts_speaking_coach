@@ -97,6 +97,68 @@
     }
   }
 
+  /*
+   * Short windows (same nested trigger as the compact dock): a sticky dock
+   * leaves the question only what the header above it does not take, and at
+   * 844x390 the header took about 231px. This brings the question box top to
+   * about 116px at 667x375 and 844x390 (about 146px at 320 wide, where the
+   * note wraps), so a 74px idle dock leaves it more than 96px.
+   *   shell top padding 8 + header row 44 + gap 8 + note 16 + gap 8
+   *   + status row 24 + gap 8 = 116
+   * The step dots are aria-hidden and repeat "Question 2 of 4", so hiding
+   * them loses nothing. The Leave session button keeps its 44px.
+   */
+  @media (max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px) {
+    @media (orientation: landscape), (max-width: 30rem) and (min-aspect-ratio: 1/2) {
+      .shell:has(> .practice-page__header) {
+        padding-block-start: var(--space-2);
+        gap: var(--space-2);
+      }
+
+      .practice-page__header .shell__header {
+        flex-direction: row;
+        flex-wrap: wrap;
+        align-items: baseline;
+        gap: 0 var(--space-3);
+      }
+
+      .practice-page__header h1 {
+        font-size: var(--text-lg);
+      }
+
+      .practice-page__note {
+        margin-top: 0;
+        font-size: var(--text-xs);
+        line-height: var(--leading-snug);
+      }
+
+      .practice {
+        gap: var(--space-2);
+      }
+
+      .practice__header {
+        gap: var(--space-2);
+      }
+
+      .practice__steps {
+        display: none;
+      }
+
+      .practice__header .status {
+        min-height: 1.5rem;
+      }
+
+      .practice__usage {
+        margin-top: calc(-1 * var(--space-2));
+      }
+
+      .practice .question-sheet,
+      .practice .cue-card {
+        padding: var(--space-3) var(--space-4);
+      }
+    }
+  }
+
   /* =====================================================================
      Status chip: the stage, in one word
      ===================================================================== */
@@ -675,6 +737,22 @@
         font-size: var(--text-xs);
         line-height: var(--leading-snug);
       }
+
+      /* The soft-limit alert takes the meter's place instead of adding a
+         row, so passing two minutes does not make the dock taller. */
+      .dock--recording .recording:has(> .alert) {
+        grid-template-areas:
+          "status alert stop"
+          "track track track";
+      }
+
+      .dock--recording .recording:has(> .alert) .level-meter {
+        display: none;
+      }
+
+      .dock--recording .recording > .alert {
+        grid-area: alert;
+      }
     }
 
     @media (max-width: 22.5rem) {
@@ -689,6 +767,13 @@
 
       .dock--recording .level-meter {
         height: 1rem;
+      }
+
+      .dock--recording .recording:has(> .alert) {
+        grid-template-areas:
+          "status stop"
+          "alert alert"
+          "track track";
       }
     }
   }
