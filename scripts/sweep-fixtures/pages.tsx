@@ -181,8 +181,13 @@ function IdleDock() {
     <section className="dock">
       <Recorder onComplete={noop} onRecordingChange={undefined} label="Start recording" />
       <p className="dock__hint">
-        Stops automatically at three minutes. Audio is sent for marking and never saved. Keep the
-        screen on and this tab open while you speak.
+        <span className="dock__hint-long">
+          Stops automatically at three minutes. Audio is sent for marking and never saved. Keep the
+          screen on and this tab open while you speak.
+        </span>
+        <span className="dock__hint-short" aria-hidden="true">
+          Audio is never saved.
+        </span>
       </p>
     </section>
   );

@@ -315,6 +315,12 @@
     color: var(--color-text-muted);
   }
 
+  /* The one-line "Audio is never saved." is for compact docks only. The full
+     hint stays in the DOM in every case, so a screen reader always gets it. */
+  .dock__hint-short {
+    display: none;
+  }
+
   /*
    * On phones the dock stays in the thumb zone while a long cue card scrolls
    * above it, sitting on top of the bottom bar rather than behind it. The
@@ -324,9 +330,82 @@
   @media (max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px) {
     .dock {
       position: sticky;
-      bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom) + var(--space-2));
+      bottom: var(--dock-offset);
       z-index: var(--z-sticky);
       box-shadow: var(--shadow-2);
+    }
+
+    /*
+     * Compact idle dock. The question needs room above a sticky dock, and the
+     * full one (about 234-278px) covers it on a phone held sideways or a short
+     * portrait phone. Nested inside the bottom-bar query so it can never reach
+     * the sidebar layout. The inner condition is "landscape, or a narrow
+     * portrait phone whose height is under twice its width", which is every
+     * short bottom-bar window (844x390, 667x375, 320x568, 320x460, 360x640)
+     * and not a tall 20:9 phone. It avoids a height clause on purpose: the
+     * layout-pair test allows height queries only as the shared pair.
+     * Arithmetic: border 2 + padding 8 + 8 + record row 56 = 74px.
+     */
+    @media (orientation: landscape), (max-width: 30rem) and (min-aspect-ratio: 1/2) {
+      .dock:not(.dock--recording) {
+        display: grid;
+        grid-template-columns: auto minmax(5rem, 1fr);
+        align-items: center;
+        column-gap: var(--space-3);
+        padding: var(--space-2) var(--space-4);
+      }
+
+      /* A mic error puts an alert in the recorder; give it the full width. */
+      .dock:not(.dock--recording):has(> .recorder > .alert) {
+        display: flex;
+      }
+
+      .dock:not(.dock--recording) .recorder {
+        width: auto;
+        align-items: flex-start;
+      }
+
+      .dock:not(.dock--recording):has(> .recorder > .alert) .recorder {
+        width: 100%;
+      }
+
+      .dock .record-button {
+        flex-direction: row;
+        gap: var(--space-3);
+        padding: 0;
+        text-align: left;
+      }
+
+      .dock .record-button__disc {
+        width: 3.5rem;
+        height: 3.5rem;
+        box-shadow: 0 0 0 4px var(--color-danger-soft);
+      }
+
+      .dock .record-button__disc svg {
+        width: 1.5rem;
+        height: 1.5rem;
+      }
+
+      .dock .dock__hint {
+        text-align: left;
+        font-size: var(--text-xs);
+      }
+
+      .dock .dock__hint-short {
+        display: inline;
+      }
+
+      /* Same declarations as .visually-hidden: out of sight, still read. */
+      .dock .dock__hint-long {
+        position: absolute;
+        width: 1px;
+        height: 1px;
+        margin: -1px;
+        overflow: hidden;
+        clip-path: inset(50%);
+        white-space: nowrap;
+      }
     }
   }
 
@@ -562,6 +641,55 @@
 
     .dock--recording .recording > .alert {
       grid-column: 1 / -1;
+    }
+
+    /*
+     * Short windows: one row instead of three. Status, meter and Stop sit
+     * side by side with the progress line under them.
+     * Arithmetic: border 2 + padding 8 + 8 + row 46 + gap 8 + track 6 = 78px
+     * (about 102px with the one-line soft-limit alert).
+     * A narrow phone (under 22.5rem) has no room for the meter beside Stop,
+     * so there it keeps its own row, made thin: 2 + 16 + 46 + 4 + 16 + 4 + 6
+     * = 94px.
+     */
+    @media (orientation: landscape), (max-width: 30rem) and (min-aspect-ratio: 1/2) {
+      .dock--recording {
+        padding: var(--space-2) var(--space-4);
+      }
+
+      .dock--recording .recording {
+        grid-template-columns: auto minmax(0, 1fr) auto;
+        grid-template-areas:
+          "status meter stop"
+          "track track track";
+        gap: var(--space-2) var(--space-3);
+      }
+
+      .dock--recording .level-meter {
+        min-width: 0;
+        overflow: hidden;
+      }
+
+      .dock--recording .recording > .alert {
+        padding: var(--space-1) var(--space-3);
+        font-size: var(--text-xs);
+        line-height: var(--leading-snug);
+      }
+    }
+
+    @media (max-width: 22.5rem) {
+      .dock--recording .recording {
+        grid-template-columns: minmax(0, 1fr) auto;
+        grid-template-areas:
+          "status stop"
+          "meter meter"
+          "track track";
+        gap: var(--space-1) var(--space-3);
+      }
+
+      .dock--recording .level-meter {
+        height: 1rem;
+      }
     }
   }
 

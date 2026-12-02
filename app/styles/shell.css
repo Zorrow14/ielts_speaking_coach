@@ -53,7 +53,15 @@
 
   /* Room for the fixed bottom bar, plus the iOS home-indicator inset. */
   .app:has(> .nav) .app__content {
-    padding-bottom: calc(var(--bottom-nav-height) + env(safe-area-inset-bottom));
+    padding-bottom: var(--bottom-bar-space);
+  }
+
+  /* Scrolling a focused control or scrollIntoView() into place must stop
+     above the fixed bottom bar, not under it. Same pair as below. */
+  @media (max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px) {
+    html {
+      scroll-padding-bottom: calc(var(--bottom-bar-space) + var(--space-3));
+    }
   }
 
   @media (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px) {
@@ -345,6 +353,56 @@
     gap: var(--space-2);
     padding-top: var(--space-4);
     border-top: var(--border-width) solid var(--color-border);
+  }
+
+  /*
+   * The More sheet in short bottom-bar windows. Admin has five links, and the
+   * full sheet is about 541px tall, so it scrolled inside a 325px window.
+   * Nested in the bottom-bar query; the inner condition is the one the dock
+   * uses (landscape, or a narrow portrait phone under 2:1).
+   *   Links in two columns: 3 rows x 44 + 2 x 4 gap = 140 (member: 92).
+   *   Portrait, stacked: 16 pad + 44 header + 8 + 140 + 8 + theme 65
+   *     + 8 + sign-out 57 + 16 pad = 362px, so it fits 320x460 (412 available).
+   *   Landscape: theme and sign-out share a row, 16 + 44 + 8 + 140 + 8 + 65
+   *     + 16 = 297px, so it fits 667x375 (327 available) and 844x390 (342).
+   * Every option stays 44px; "Theme" is still announced by the legend.
+   */
+  @media (max-width: 47.99rem), (max-height: 37.99rem), (max-height: 607.98px) {
+    @media (orientation: landscape), (max-width: 30rem) and (min-aspect-ratio: 1/2) {
+      .dialog--sheet .dialog__body {
+        gap: var(--space-2);
+        padding: var(--space-4);
+      }
+
+      .more-sheet__list {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: var(--space-1);
+      }
+
+      .more-sheet__section {
+        gap: 0;
+        padding-top: var(--space-3);
+      }
+
+      .more-sheet__section .nav__group-label {
+        display: none;
+      }
+    }
+
+    @media (orientation: landscape) {
+      .dialog--sheet .dialog__body {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        column-gap: var(--space-4);
+        align-items: start;
+      }
+
+      .dialog--sheet .dialog__header,
+      .more-sheet__list {
+        grid-column: 1 / -1;
+      }
+    }
   }
 
   /* Placed after the base nav rules on purpose: at equal specificity the
