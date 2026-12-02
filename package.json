@@ -33,8 +33,10 @@
     "@types/react": "^19",
     "@types/react-dom": "^19",
     "drizzle-kit": "^0.31.11",
+    "esbuild": "0.25.12",
     "eslint": "^9",
     "eslint-config-next": "16.4.6",
+    "playwright": "1.65.1",
     "typescript": "^5"
   }
 }
