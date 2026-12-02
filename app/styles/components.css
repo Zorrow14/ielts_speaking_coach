@@ -412,7 +412,7 @@
     justify-content: center;
     gap: var(--space-1);
     width: 100%;
-    min-height: calc(var(--tap-min) - 2 * var(--space-1));
+    min-height: var(--tap-min);
     padding: var(--space-1) var(--space-2);
     border-radius: calc(var(--radius-md) - 2px);
     font-size: var(--text-sm);

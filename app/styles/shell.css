@@ -11,18 +11,18 @@
  *
  * 38rem is ARITHMETIC from the CSS values, not a measurement in a browser.
  * Worst case is an admin (9 links) at the tightest band, labels hidden:
- *   sidebar padding        8 + 8               = 16
- *   brand (27.9 + 4 + 4)                       = 35.9
+ *   sidebar padding        4 + 4               = 8
+ *   brand (min-height, tap target)             = 44
  *   Home, Practise: 2 x 44 + 2 gap             = 90
  *   Review list: 6 x 44 + 5 x 2 gap            = 274
  *   footer: border 1 + padding 8 + Settings 44 + gap 4
- *           + theme switch stacked 48.4 + gap 4 + sign-out 44 = 153.4
+ *           + theme switch stacked 52 + gap 4 + sign-out 44 = 157
  *   gaps between the four sidebar children: 3 x 4 = 12
- *   total                                      = 581.3px
- * Plus a 24px safety margin = 605.3px = 37.83rem, rounded up to 38rem (608px).
- * Heights between 38rem and 44rem use that tight band; 44 to 48rem use the
- * compact band (needs 667.9px); above 48rem (768px) the full spacing (731.9px)
- * fits. Re-do the sum if a link, the theme switch or a spacing token changes.
+ *   total                                      = 585.0px (member 539.0)
+ * Margin to the 608px floor: 23.0px. 38rem (608px) is unchanged.
+ * Heights 38-44rem use that tight band; 44 to 48rem the compact band
+ * (671.6px, 32.4 spare at 704); above 768px the full spacing (735.6px).
+ * Re-do the sum if a link, the theme switch or a spacing token changes.
  *
  * Every media query that chooses between the two layouts uses exactly
  *   sidebar:     (min-width: 48rem) and (min-height: 38rem) and (min-height: 608px)
@@ -227,6 +227,7 @@
     font-weight: var(--weight-semibold);
     text-decoration: none;
     border-radius: var(--radius-md);
+    min-height: var(--tap-min);
   }
 
   .nav__brand svg {
@@ -370,17 +371,13 @@
       display: none;
     }
 
-    .nav__brand {
-      padding-block: var(--space-1);
-    }
-
     .nav__sidebar,
     .nav__footer {
       gap: var(--space-1);
     }
 
     .nav__sidebar {
-      padding-block: var(--space-2);
+      padding-block: var(--space-1);
     }
 
     .nav__footer {
