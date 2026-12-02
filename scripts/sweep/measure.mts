@@ -64,6 +64,15 @@ export function measurePage(options: MeasureOptions): PageReport {
     check.pass = false;
     check.failures.push(failure);
   };
+  // A MODAL dialog (showModal) makes the rest of the page inert; a plain open
+  // dialog does not. `dialog:modal` tells them apart; very old engines throw on it.
+  const modalDialog = (): HTMLElement | null => {
+    try {
+      return document.querySelector<HTMLElement>("dialog:modal");
+    } catch {
+      return document.querySelector<HTMLElement>("dialog[open]");
+    }
+  };
   const jump = (top: number): void => window.scrollTo({ top, left: 0, behavior: "instant" as ScrollBehavior });
 
   const de = document.documentElement;
@@ -203,7 +212,7 @@ export function measurePage(options: MeasureOptions): PageReport {
   }
 
   if (want.has("A4b") || want.has("A4c")) {
-    const modal = document.querySelector<HTMLElement>("dialog[open]");
+    const modal = modalDialog();
     const scope: ParentNode = modal ?? document;
     const focusables = Array.from(
       scope.querySelectorAll<HTMLElement>(
@@ -256,9 +265,13 @@ export function measurePage(options: MeasureOptions): PageReport {
 
   // ---- X-skip-link: present, first focusable, and 44px tall and on screen when focused ----
   if (want.has("X-skip-link")) {
-    const check = newCheck();
+    // With a modal <dialog open> the page outside it is inert and cannot take focus:
+    // correct behaviour, so the check does not apply there.
+    const check = newCheck(modalDialog() === null);
     const link = document.querySelector<HTMLElement>("a.skip-link");
-    if (!link) {
+    if (!check.applicable) {
+      // Nothing to measure.
+    } else if (!link) {
       fail(check, { selector: "a.skip-link", index: 0, numbers: { present: false } });
     } else {
       const first = Array.from(
