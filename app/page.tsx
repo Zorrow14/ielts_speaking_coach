@@ -213,7 +213,7 @@ export default async function Home() {
           Scores are AI estimates, not official IELTS bands.
         </p>
         <form action={signOutAction} className="home__signout">
-          <span className="muted">
+          <span className="muted home__signout-email">
             Signed in as {email ?? "unknown"}
           </span>
           <button type="submit" className="button button--ghost button--tiny">

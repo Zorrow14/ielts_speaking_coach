@@ -823,7 +823,8 @@
 
   .score-hero__facts {
     display: flex;
-    gap: var(--space-5);
+    flex-wrap: wrap;
+    gap: var(--space-2) var(--space-5);
   }
 
   .score-hero__facts > div {
@@ -891,6 +892,12 @@
     align-items: baseline;
     justify-content: space-between;
     gap: var(--space-2);
+  }
+
+  /* The indicator's badge ("Indicator only, not a band") may wrap here
+     rather than push the card wider at 320px. */
+  .criterion__head .badge {
+    white-space: normal;
   }
 
   .criterion__label {

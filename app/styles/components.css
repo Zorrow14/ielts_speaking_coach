@@ -29,7 +29,9 @@
     font-weight: var(--weight-medium);
     line-height: 1.2;
     text-decoration: none;
-    white-space: nowrap;
+    white-space: normal;
+    text-align: center;
+    text-wrap: balance;
     cursor: pointer;
     transition:
       background-color var(--duration-fast) var(--ease-standard),
@@ -97,6 +99,10 @@
   .button--tiny {
     font-size: var(--text-sm);
     padding: var(--space-2) var(--space-3);
+    /* Single-line: tiny buttons sit in tight rows (Sign out, Save, Edit,
+       admin row actions) and their labels are 2-3 short words, so they
+       cannot overflow, while a wrapped one would shrink to min-content. */
+    white-space: nowrap;
   }
 
   .button--large {
@@ -208,6 +214,14 @@
 
   .field--wide {
     flex: 1 1 14rem;
+  }
+
+  /* In a column form the 8rem basis would act as a height (about 128px) and
+     pad each field with empty space. Rows keep the basis. */
+  .auth-form > .field,
+  .settings-form > .field,
+  .save-phrase > .field {
+    flex: none;
   }
 
   .field label,
@@ -627,6 +641,14 @@
   .chip--removable {
     gap: var(--space-2);
     padding-right: var(--space-3);
+    max-width: 100%;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+
+  .filter-chips > li {
+    max-width: 100%;
+    min-width: 0;
   }
 
   .chip--removable svg {
