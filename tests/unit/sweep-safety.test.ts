@@ -24,6 +24,7 @@ import {
   allowedOrigins,
   buildChildEnv,
   checkHost,
+  classifyRedirectHop,
   decideRequest,
   forbiddenBundleInputs,
   isAllowedOrigin,
@@ -579,5 +580,51 @@ describe("sanitizeLabel", () => {
       assert.equal(sanitizeLabel(label), null, JSON.stringify(label));
     }
     assert.equal(sanitizeLabel(undefined), null);
+  });
+});
+
+describe("classifyRedirectHop", () => {
+  const origins = allowedOrigins([4312]);
+  const http = "http://127.0.0.1:4312/login";
+  const hop = (url: string, redirectedFrom: string | null) =>
+    classifyRedirectHop({ url, method: "GET", redirectedFrom }, origins);
+
+  it("a hop that stays on the allowed origin is allowed", () => {
+    assert.equal(hop("http://127.0.0.1:4312/login", "http://127.0.0.1:4312/"), "allowed");
+  });
+
+  it("the same host and port upgraded to https is the benign, blocked case", () => {
+    assert.equal(hop("https://127.0.0.1:4312/login", http), "https-upgrade-blocked");
+  });
+
+  it("an upgrade on a different port is a violation", () => {
+    assert.equal(hop("https://127.0.0.1:4313/login", http), "violation");
+  });
+
+  it("an upgrade to a different host is a violation", () => {
+    assert.equal(hop("https://example.test:4312/login", http), "violation");
+    assert.equal(hop("https://localhost:4312/login", http), "violation");
+  });
+
+  it("http to http on another origin is a violation", () => {
+    assert.equal(hop("http://127.0.0.1:4313/login", http), "violation");
+    assert.equal(hop("http://example.test/login", http), "violation");
+  });
+
+  it("a downgrade from https is a violation", () => {
+    assert.equal(hop("http://example.test/x", "https://127.0.0.1:4312/login"), "violation");
+  });
+
+  it("an upgrade whose origin was not on the allowlist is a violation", () => {
+    assert.equal(hop("https://127.0.0.1:4312/login", "http://127.0.0.1:9/login"), "violation");
+    assert.equal(hop("https://127.0.0.1:4312/login", null), "violation");
+  });
+
+  it("a userinfo trick does not make an upgrade benign", () => {
+    assert.equal(hop("https://127.0.0.1:4312@evil.test/login", http), "violation");
+  });
+
+  it("a refused path stays a violation even on the allowed origin", () => {
+    assert.equal(hop("http://127.0.0.1:4312/api/question", http), "violation");
   });
 });

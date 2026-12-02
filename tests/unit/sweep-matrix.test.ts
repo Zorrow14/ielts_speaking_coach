@@ -10,6 +10,7 @@ import {
   MATRIX_WIDTHS,
   PUBLIC_ROUTES,
   allCells,
+  normaliseTarget,
   parseBrowsers,
   parseCells,
   parseLargeFonts,
@@ -113,5 +114,25 @@ describe("subsetCells and browsers", () => {
     const none = parseLargeFonts(undefined);
     assert.ok(none.ok);
     if (none.ok) assert.deepEqual(none.sizes, []);
+  });
+});
+
+describe("normaliseTarget", () => {
+  it("accepts public routes with or without the leading slash", () => {
+    assert.deepEqual(normaliseTarget("/login"), { ok: true, name: "/login" });
+    assert.deepEqual(normaliseTarget("login"), { ok: true, name: "/login" });
+    assert.deepEqual(normaliseTarget("reset/confirm"), { ok: true, name: "/reset/confirm" });
+  });
+
+  it("leaves fixture names alone", () => {
+    assert.deepEqual(normaliseTarget("home"), { ok: true, name: "home" });
+  });
+
+  it("refuses what Git Bash makes of /login, and says how to fix it", () => {
+    for (const raw of ["C:/Program Files/Git/login", "C:\\Program Files\\Git\\login", "d:/x"]) {
+      const result = normaliseTarget(raw);
+      assert.equal(result.ok, false, raw);
+      if (!result.ok) assert.match(result.error, /MSYS_NO_PATHCONV=1/);
+    }
   });
 });

@@ -174,6 +174,37 @@ export function decideRequest(
   return { allow: true };
 }
 
+export type HopClass = "allowed" | "https-upgrade-blocked" | "violation";
+
+/**
+ * Classifies a redirect hop seen by the browser. The one benign case is Chromium
+ * applying the app's own upgrade-insecure-requests CSP / HSTS: a hop from an
+ * allowlisted http origin to the SAME host and port over https. No TLS listener is
+ * there, and decideRequest refuses that origin, so the route handler aborts it (and if
+ * it never reached the handler, it cannot connect). Everything else that
+ * decideRequest refuses stays a violation: another port, another host, http to http on
+ * another origin, a downgrade, or a hop whose origin was not allowlisted.
+ */
+export function classifyRedirectHop(
+  hop: { url: string; method: string; redirectedFrom: string | null },
+  origins: ReadonlySet<string>,
+): HopClass {
+  if (decideRequest({ url: hop.url, method: hop.method }, origins).allow) return "allowed";
+  if (hop.redirectedFrom === null) return "violation";
+  let to: URL;
+  let from: URL;
+  try {
+    to = new URL(hop.url);
+    from = new URL(hop.redirectedFrom);
+  } catch {
+    return "violation";
+  }
+  if (to.protocol === "https:" && origins.has(from.origin) && from.host === to.host) {
+    return "https-upgrade-blocked";
+  }
+  return "violation";
+}
+
 // ---------------------------------------------------------------------------
 // The fixture static server
 // ---------------------------------------------------------------------------

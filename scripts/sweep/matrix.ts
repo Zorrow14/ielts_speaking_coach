@@ -268,3 +268,19 @@ export const CRITERIA = [
   "X-zoom-function",
 ] as const;
 export type Criterion = (typeof CRITERIA)[number];
+
+/**
+ * A `--targets` entry. Public routes may be written with or without the leading
+ * slash (`login`, `reset/confirm`). A Windows drive path is what Git Bash makes of
+ * `/login` (MSYS path conversion), so it is refused with the fix.
+ */
+export function normaliseTarget(raw: string): { ok: true; name: string } | { ok: false; error: string } {
+  if (/^[A-Za-z]:[\\/]/.test(raw)) {
+    return {
+      ok: false,
+      error: `--targets entry looks like a Windows path (${raw.slice(0, 2)}...): Git Bash rewrote a leading "/". Set MSYS_NO_PATHCONV=1 or write the route without the slash (login).`,
+    };
+  }
+  if (!raw.startsWith("/") && (PUBLIC_ROUTES as readonly string[]).includes(`/${raw}`)) return { ok: true, name: `/${raw}` };
+  return { ok: true, name: raw };
+}

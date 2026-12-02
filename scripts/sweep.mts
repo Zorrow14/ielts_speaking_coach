@@ -18,7 +18,9 @@
  *                           Firefox default to the plan's subset (320, 390, 768, 1280
  *                           and 844x390) unless --cells is given.
  *   --themes light,dark     default both
- *   --targets a,b           restrict to routes (/login) or fixture names (home)
+ *   --targets a,b           restrict to routes (/login or login) or fixture names (home).
+ *                           In Git Bash a leading / becomes C:/Program Files/Git/...; that
+ *                           is refused with a message. Write `login` or set MSYS_NO_PATHCONV=1.
  *   --criteria A1,A2        restrict the criteria measured
  *   --large-font 20,24      A7 only: run just the large default font variants, on a
  *                           fixed subset of cells (see LARGE_FONT_CELLS). Firefox uses
@@ -117,6 +119,7 @@ import {
   allCells,
   parseBrowsers,
   parseCells,
+  normaliseTarget,
   parseLargeFonts,
   subsetCells,
   type BrowserName,
@@ -128,6 +131,7 @@ import {
   buildChildEnv,
   decideRequest,
   isAllowedOrigin,
+  classifyRedirectHop,
   leakedNames,
   resolveFixtureRequest,
   sanitizeLabel,
@@ -284,7 +288,7 @@ function parseArgs(argv: string[]): Options {
     }
   }
   if (flags.has("help")) {
-    console.log("usage: npm run sweep -- [--label x] [--only public|fixtures] [--browsers a,b] [--cells spec] [--themes light,dark] [--targets a,b] [--criteria A1,A2] [--large-font 20,24] [--screenshots] [--allow-stale-build]");
+    console.log("usage: npm run sweep -- [--label x] [--only public|fixtures] [--browsers a,b] [--cells spec] [--themes light,dark] [--targets a,b (write login, not /login, in Git Bash; or MSYS_NO_PATHCONV=1)] [--criteria A1,A2] [--large-font 20,24] [--screenshots] [--allow-stale-build]");
     console.log("see the header of scripts/sweep.mts for what each does.");
     process.exit(0);
   }
@@ -321,7 +325,17 @@ function parseArgs(argv: string[]): Options {
     cells: parsedCells.cells,
     cellsExplicit: cellsSpec !== undefined && cellsSpec.trim() !== "",
     themes,
-    targets: values.has("targets") ? (values.get("targets") ?? "").split(",").map((s) => s.trim()).filter(Boolean) : null,
+    targets: values.has("targets")
+      ? (values.get("targets") ?? "")
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean)
+          .map((raw) => {
+            const result = normaliseTarget(raw);
+            if (!result.ok) die(result.error);
+            return result.name;
+          })
+      : null,
     criteria: values.has("criteria") ? new Set((values.get("criteria") ?? "").split(",").map((s) => s.trim()).filter(Boolean)) : null,
     largeFonts: largeFonts.sizes,
     screenshots: flags.has("screenshots"),
@@ -572,6 +586,8 @@ async function loadBrowserTypes(): Promise<Record<BrowserName, BrowserType>> {
 
 type Violation = { kind: string; where: string };
 const violations: Violation[] = [];
+/** Recorded and printed, never failing the run. */
+const infoEvents: Violation[] = [];
 
 /** Pathname only: never a query string, which can hold values. */
 function pathOf(rawUrl: string): string {
@@ -610,9 +626,13 @@ async function installRoutes(context: BrowserContext, origins: ReadonlySet<strin
   // watch every request too. A disallowed hop, or a disallowed request that finished,
   // is a violation and fails the run.
   context.on("request", (request) => {
-    if (request.redirectedFrom() !== null && !decideRequest({ url: request.url(), method: request.method() }, origins).allow) {
-      violations.push({ kind: "redirect-hop", where: pathOf(request.url()) });
-    }
+    const from = request.redirectedFrom();
+    if (from === null) return;
+    const kind = classifyRedirectHop({ url: request.url(), method: request.method(), redirectedFrom: from.url() }, origins);
+    if (kind === "violation") violations.push({ kind: "redirect-hop", where: pathOf(request.url()) });
+    // The https upgrade is Chromium obeying the app's own CSP/HSTS. decideRequest
+    // refuses that origin, so the route handler aborts it; it cannot reach a server.
+    else if (kind === "https-upgrade-blocked") infoEvents.push({ kind: "https-upgrade-blocked", where: pathOf(request.url()) });
   });
   context.on("requestfinished", (request) => {
     if (!decideRequest({ url: request.url(), method: request.method() }, origins).allow) {
@@ -949,6 +969,7 @@ writeFileSync(
       fixtureCopyDrift: copyDrift,
       blockedRequests: { byReason: blockedByReason, hosts: [...blockedHosts].sort() },
       violations,
+      infoEvents,
       errors,
       rows,
       info: infos,
@@ -1023,6 +1044,13 @@ if (violations.length > 0) {
       console.log(line);
     }
   }
+}
+if (infoEvents.length > 0) {
+  const counts = new Map<string, number>();
+  for (const e of infoEvents) counts.set(`${e.kind}  ${e.where}`, (counts.get(`${e.kind}  ${e.where}`) ?? 0) + 1);
+  console.log(`
+  Info (not failures): ${infoEvents.length} request(s) the browser upgraded to https on the same host and port, aborted by the allowlist:`);
+  for (const [line, n] of counts) console.log(`  ${line}  x${n}`);
 }
 const blockedTotal = Object.values(blockedByReason).reduce((a, b) => a + b, 0);
 console.log(`\n  Requests aborted by the allowlist: ${blockedTotal}${blockedTotal ? ` (${Object.entries(blockedByReason).map(([k, v]) => `${k}: ${v}`).join(", ")})` : ""}`);
