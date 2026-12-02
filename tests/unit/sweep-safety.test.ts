@@ -31,6 +31,8 @@ import {
   isInside,
   leakedNames,
   resolveFixtureRequest,
+  rewriteResponseHeaders,
+  stripUpgradeInsecureRequests,
   safeSegments,
   sanitizeLabel,
   type FixtureDeps,
@@ -626,5 +628,69 @@ describe("classifyRedirectHop", () => {
 
   it("a refused path stays a violation even on the allowed origin", () => {
     assert.equal(hop("http://127.0.0.1:4312/api/question", http), "violation");
+  });
+});
+
+describe("stripUpgradeInsecureRequests", () => {
+  const strip = stripUpgradeInsecureRequests;
+
+  it("removes the directive when it is first, last, in the middle or alone", () => {
+    assert.equal(strip("upgrade-insecure-requests; default-src 'self'; img-src 'self' data:"), "default-src 'self'; img-src 'self' data:");
+    assert.equal(strip("default-src 'self'; img-src 'self' data:; upgrade-insecure-requests"), "default-src 'self'; img-src 'self' data:");
+    assert.equal(strip("default-src 'self'; upgrade-insecure-requests; img-src 'self'"), "default-src 'self'; img-src 'self'");
+    assert.equal(strip("upgrade-insecure-requests"), "");
+    assert.equal(strip("upgrade-insecure-requests;"), "");
+  });
+
+  it("leaves a policy without it exactly as it was", () => {
+    const csp = "default-src 'self'; script-src 'self' 'unsafe-inline'; frame-ancestors 'none'";
+    assert.equal(strip(csp), csp);
+    assert.equal(strip(""), "");
+  });
+
+  it("is case-insensitive about the directive name", () => {
+    assert.equal(strip("Upgrade-Insecure-Requests; default-src 'self'"), "default-src 'self'");
+    assert.equal(strip("default-src 'self'; UPGRADE-INSECURE-REQUESTS"), "default-src 'self'");
+  });
+
+  it("keeps the other directives in order", () => {
+    assert.equal(strip("a 1; b 2; upgrade-insecure-requests; c 3; d 4"), "a 1; b 2; c 3; d 4");
+  });
+
+  it("does not touch a directive that merely contains the words", () => {
+    const csp = "default-src 'self'; report-uri /upgrade-insecure-requests";
+    assert.equal(strip(csp), csp);
+    assert.equal(strip("x-upgrade-insecure-requests foo; default-src 'self'"), "x-upgrade-insecure-requests foo; default-src 'self'");
+  });
+
+  it("handles each policy of a comma list and drops one that becomes empty", () => {
+    assert.equal(strip("default-src 'self'; upgrade-insecure-requests, upgrade-insecure-requests"), "default-src 'self'");
+  });
+});
+
+describe("rewriteResponseHeaders", () => {
+  it("changes only the Content-Security-Policy header, whatever its case, and reports the change", () => {
+    const input = {
+      "Content-Type": "text/html",
+      "content-security-policy": "default-src 'self'; upgrade-insecure-requests",
+      "content-security-policy-report-only": "upgrade-insecure-requests",
+      "x-frame-options": "DENY",
+    };
+    const { headers, changed } = rewriteResponseHeaders(input);
+    assert.equal(changed, true);
+    assert.deepEqual(headers, {
+      "Content-Type": "text/html",
+      "content-security-policy": "default-src 'self'",
+      "content-security-policy-report-only": "upgrade-insecure-requests",
+      "x-frame-options": "DENY",
+    });
+    assert.equal(input["content-security-policy"], "default-src 'self'; upgrade-insecure-requests", "the input is not modified");
+  });
+
+  it("drops the header when the directive was all it held, and reports no change when absent", () => {
+    assert.deepEqual(rewriteResponseHeaders({ "Content-Security-Policy": "upgrade-insecure-requests" }), { headers: {}, changed: true });
+    const plain = { "content-type": "text/css", "content-security-policy": "default-src 'self'" };
+    assert.deepEqual(rewriteResponseHeaders(plain), { headers: plain, changed: false });
+    assert.deepEqual(rewriteResponseHeaders({ "content-type": "text/css" }), { headers: { "content-type": "text/css" }, changed: false });
   });
 });

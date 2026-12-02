@@ -71,7 +71,14 @@
  *     checked against the allowlist. Any such violation fails the run (exit 1). That
  *     the browser really re-requests a fulfilled 3xx Location is expected, not yet
  *     observed: if it does not, pages fail loudly rather than escape.
- *     WebSockets are closed on connect. Routes come from a fixed list; links are
+ *     WebSockets are closed on connect.
+ *     TEST-ONLY RESPONSE CHANGE: the app's CSP has `upgrade-insecure-requests`. Chromium
+ *     exempts 127.0.0.1 but Playwright's WebKit does not, and it would rewrite CSS, JS
+ *     and fonts to https://127.0.0.1:<port>, which the allowlist aborts (an unstyled page,
+ *     every number invalid). So on responses from our own loopback servers ONLY that one
+ *     directive is removed from the Content-Security-Policy header; every other directive
+ *     and header is unchanged (rewriteResponseHeaders in scripts/sweep/safety.ts). Anything
+ *     that still upgrades is classified https-upgrade-blocked and listed as info. Routes come from a fixed list; links are
  *     never followed. Real routes get no clicks and no form submits; clicks
  *     (trial clicks at zoom cells, and the one "show the table" click) happen on
  *     fixture pages only.
@@ -134,6 +141,7 @@ import {
   classifyRedirectHop,
   leakedNames,
   resolveFixtureRequest,
+  rewriteResponseHeaders,
   sanitizeLabel,
 } from "./sweep/safety.ts";
 
@@ -584,6 +592,7 @@ async function loadBrowserTypes(): Promise<Record<BrowserName, BrowserType>> {
   return { chromium: playwright.chromium, webkit: playwright.webkit, firefox: playwright.firefox };
 }
 
+let cspRewrites = 0;
 type Violation = { kind: string; where: string };
 const violations: Violation[] = [];
 /** Recorded and printed, never failing the run. */
@@ -617,7 +626,15 @@ async function installRoutes(context: BrowserContext, origins: ReadonlySet<strin
       // No redirect is followed here: the 3xx goes back to the browser, which
       // re-requests the Location, and that request comes through this handler too.
       const response = await route.fetch({ maxRedirects: 0 });
-      await route.fulfill({ response });
+      // Test-only: drop upgrade-insecure-requests from the app's CSP on responses from
+      // our own loopback servers (see stripUpgradeInsecureRequests). Nothing else changes.
+      const rewritten = rewriteResponseHeaders(response.headers());
+      if (rewritten.changed) {
+        cspRewrites += 1;
+        await route.fulfill({ response, headers: rewritten.headers });
+      } else {
+        await route.fulfill({ response });
+      }
     } catch {
       await route.abort("failed").catch(() => undefined);
     }
@@ -968,6 +985,7 @@ writeFileSync(
       only: options.only,
       fixtureCopyDrift: copyDrift,
       blockedRequests: { byReason: blockedByReason, hosts: [...blockedHosts].sort() },
+      cspUpgradeDirectiveRemovedFromResponses: cspRewrites,
       violations,
       infoEvents,
       errors,

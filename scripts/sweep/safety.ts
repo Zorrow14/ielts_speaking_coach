@@ -174,6 +174,51 @@ export function decideRequest(
   return { allow: true };
 }
 
+/**
+ * Removes ONLY the `upgrade-insecure-requests` directive from a
+ * Content-Security-Policy value, keeping every other directive, in order, untouched.
+ * Handles it first, last, alone (the result is "") or absent (the value comes back
+ * unchanged), in any letter case, and each policy of a comma-separated list.
+ *
+ * Why it exists: the app sends that directive. Chromium exempts 127.0.0.1, but
+ * Playwright's WebKit does not, and rewrites every http://127.0.0.1:<port> sub-resource
+ * to https, which the allowlist aborts: the page loads unstyled. The sweep applies this
+ * to responses from its own loopback servers only, so the measured page is the styled one.
+ */
+export function stripUpgradeInsecureRequests(csp: string): string {
+  return csp
+    .split(",")
+    .map((policy) =>
+      policy
+        .split(";")
+        .filter((directive) => directive.trim().split(/\s+/, 1)[0]?.toLowerCase() !== "upgrade-insecure-requests")
+        .join(";")
+        .trim(),
+    )
+    .filter((policy) => policy !== "")
+    .join(", ");
+}
+
+/**
+ * The response headers to hand the browser: the same, except the CSP header loses
+ * the upgrade directive (and is dropped if nothing else was in it). Every other header,
+ * including a Content-Security-Policy-Report-Only, is unchanged. Keys keep their case.
+ */
+export function rewriteResponseHeaders(headers: Record<string, string>): { headers: Record<string, string>; changed: boolean } {
+  const out: Record<string, string> = {};
+  let changed = false;
+  for (const [key, value] of Object.entries(headers)) {
+    if (key.toLowerCase() === "content-security-policy") {
+      const stripped = stripUpgradeInsecureRequests(value);
+      if (stripped !== value) changed = true;
+      if (stripped !== "") out[key] = stripped;
+      continue;
+    }
+    out[key] = value;
+  }
+  return { headers: out, changed };
+}
+
 export type HopClass = "allowed" | "https-upgrade-blocked" | "violation";
 
 /**

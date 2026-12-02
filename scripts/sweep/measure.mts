@@ -220,10 +220,17 @@ export function measurePage(options: MeasureOptions): PageReport {
       ),
     ).filter((el) => visible(el) && !(el as HTMLButtonElement).disabled);
 
+    // Where to hit-test. A block-level element: the centre of its box. An INLINE
+    // element that wraps (a link split over two lines) has a bounding box whose
+    // centre is in the gap between the lines, so use the centre of its first line box.
+    const hitPoint = (el: HTMLElement): { x: number; y: number } => {
+      const inline = getComputedStyle(el).display === "inline";
+      const first = inline ? el.getClientRects()[0] : undefined;
+      const box = first ?? el.getBoundingClientRect();
+      return { x: box.left + box.width / 2, y: box.top + box.height / 2 };
+    };
     const covered = (el: HTMLElement): string | null => {
-      const box = el.getBoundingClientRect();
-      const x = box.left + box.width / 2;
-      const y = box.top + box.height / 2;
+      const { x, y } = hitPoint(el);
       if (x < 0 || y < 0 || x > window.innerWidth || y > window.innerHeight) return "offscreen";
       const hit = document.elementFromPoint(x, y);
       if (!hit) return "nothing";
@@ -235,14 +242,31 @@ export function measurePage(options: MeasureOptions): PageReport {
       if (hit.closest("dialog")) return "dialog";
       return "other";
     };
+    const entirelyOutside = (el: HTMLElement): boolean => {
+      const box = el.getBoundingClientRect();
+      return box.bottom <= 0 || box.top >= window.innerHeight || box.right <= 0 || box.left >= window.innerWidth;
+    };
 
     if (want.has("A4b")) {
       const check = newCheck();
+      let fallbackScrolls = 0;
       focusables.forEach((el, index) => {
         el.focus();
+        // WebKit does not scroll a programmatically focused element into view, while a
+        // keyboard focus move scrolls in every browser. Only when the element is entirely
+        // off screen after focus() (the browser did not scroll) do what the browser does
+        // for keyboard focus: scroll it into view, minimally. An element that is on screen
+        // but covered is NOT rescued: it still fails.
+        let focusScrolled = false;
+        if (entirelyOutside(el)) {
+          el.scrollIntoView({ block: "nearest", behavior: "instant" as ScrollBehavior });
+          focusScrolled = true;
+          fallbackScrolls += 1;
+        }
         const by = covered(el);
-        if (by) fail(check, { selector: describe(el), index, numbers: { coveredBy: by } });
+        if (by) fail(check, { selector: describe(el), index, numbers: { coveredBy: by, focusScrolled } });
       });
+      info.a4bFallbackScrolls = fallbackScrolls;
       (document.activeElement as HTMLElement | null)?.blur();
       jump(0);
       checks.A4b = check;
