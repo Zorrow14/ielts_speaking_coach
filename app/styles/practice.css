@@ -514,8 +514,10 @@
     height: 2rem;
   }
 
-  .record-button:hover .record-button__disc {
-    box-shadow: 0 0 0 10px var(--color-danger-soft);
+  @media (hover: hover) {
+    .record-button:hover .record-button__disc {
+      box-shadow: 0 0 0 10px var(--color-danger-soft);
+    }
   }
 
   .record-button:active:not(:disabled) .record-button__disc {
@@ -697,8 +699,13 @@
       grid-area: stop;
       width: auto;
       min-height: var(--tap-min);
-      padding: var(--space-2) var(--space-4);
+      padding: var(--space-2) var(--space-3);
       font-size: var(--text-sm);
+      /* Never narrower than its one-line label. Buttons wrap by default, and
+         an auto grid column then shrinks to the longest word ("submit"),
+         stacking the label into a tall column. The alert and the status give
+         way instead. */
+      white-space: nowrap;
     }
 
     .dock--recording .recording > .alert {
@@ -716,7 +723,9 @@
      */
     @media (orientation: landscape), (max-width: 30rem) and (min-aspect-ratio: 1/2) {
       .dock--recording {
-        padding: var(--space-2) var(--space-4);
+        /* 4px, not 8: at 667x375 the 8px version left the question 95.4px
+           visible against a 96px floor. The Stop button stays 44px. */
+        padding: var(--space-1) var(--space-4);
       }
 
       .dock--recording .recording {
@@ -740,10 +749,16 @@
 
       /* The soft-limit alert takes the meter's place instead of adding a
          row, so passing two minutes does not make the dock taller. */
+      /* Portrait: Status and Stop are about 250px together, so beside them
+         the alert would get 52px at 390 (a tall column of broken lines). It
+         takes its own row: 2 + 8 + 46 + 8 + 24 + 8 + 6 = about 102px, and
+         two lines at 390 make it about 118px. */
       .dock--recording .recording:has(> .alert) {
+        grid-template-columns: minmax(0, 1fr) auto;
         grid-template-areas:
-          "status alert stop"
-          "track track track";
+          "status stop"
+          "alert alert"
+          "track track";
       }
 
       .dock--recording .recording:has(> .alert) .level-meter {
@@ -752,6 +767,17 @@
 
       .dock--recording .recording > .alert {
         grid-area: alert;
+      }
+
+      /* Landscape has the width: alert beside status and Stop, one line
+         (about 330px of text against about 330px of column at 667). */
+      @media (orientation: landscape) {
+        .dock--recording .recording:has(> .alert) {
+          grid-template-columns: auto minmax(0, 1fr) auto;
+          grid-template-areas:
+            "status alert stop"
+            "track track track";
+        }
       }
     }
 
@@ -762,7 +788,7 @@
           "status stop"
           "meter meter"
           "track track";
-        gap: var(--space-1) var(--space-3);
+        gap: var(--space-1) var(--space-2);
       }
 
       .dock--recording .level-meter {
@@ -770,6 +796,7 @@
       }
 
       .dock--recording .recording:has(> .alert) {
+        grid-template-columns: minmax(0, 1fr) auto;
         grid-template-areas:
           "status stop"
           "alert alert"

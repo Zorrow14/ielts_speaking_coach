@@ -40,8 +40,10 @@
       transform var(--duration-fast) var(--ease-standard);
   }
 
-  .button:hover {
-    background: var(--color-accent-hover);
+  @media (hover: hover) {
+    .button:hover {
+      background: var(--color-accent-hover);
+    }
   }
 
   /* A press is felt rather than seen: 1px, no bounce. */
@@ -69,9 +71,11 @@
     border-color: var(--color-border-strong);
   }
 
-  .button--quiet:hover,
-  .button--secondary:hover {
-    background: var(--color-surface-2);
+  @media (hover: hover) {
+    .button--quiet:hover,
+    .button--secondary:hover {
+      background: var(--color-surface-2);
+    }
   }
 
   /* Text-only, for low-emphasis actions next to a primary. */
@@ -82,8 +86,10 @@
     padding-inline: var(--space-3);
   }
 
-  .button--ghost:hover {
-    background: var(--color-accent-soft);
+  @media (hover: hover) {
+    .button--ghost:hover {
+      background: var(--color-accent-soft);
+    }
   }
 
   .button--danger {
@@ -91,8 +97,10 @@
     color: var(--color-surface);
   }
 
-  .button--danger:hover {
-    background: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
+  @media (hover: hover) {
+    .button--danger:hover {
+      background: color-mix(in srgb, var(--color-danger) 85%, var(--color-text));
+    }
   }
 
   /* Smaller look, same 44px touch area. */
@@ -127,9 +135,11 @@
     transition: background-color var(--duration-fast) var(--ease-standard);
   }
 
-  .icon-button:hover {
-    background: var(--color-surface-2);
-    color: var(--color-text);
+  @media (hover: hover) {
+    .icon-button:hover {
+      background: var(--color-surface-2);
+      color: var(--color-text);
+    }
   }
 
   .icon-button svg {
@@ -174,8 +184,10 @@
       background-color var(--duration-fast) var(--ease-standard);
   }
 
-  .card--link:hover {
-    border-color: var(--color-border-strong);
+  @media (hover: hover) {
+    .card--link:hover {
+      border-color: var(--color-border-strong);
+    }
   }
 
   .card--link:active {
@@ -247,11 +259,13 @@
     transition: border-color var(--duration-fast) var(--ease-standard);
   }
 
-  .field input:hover,
-  .field select:hover,
-  .field textarea:hover,
-  .input:hover {
-    border-color: var(--color-text-muted);
+  @media (hover: hover) {
+    .field input:hover,
+    .field select:hover,
+    .field textarea:hover,
+    .input:hover {
+      border-color: var(--color-text-muted);
+    }
   }
 
   .field input:focus-visible,
@@ -299,8 +313,10 @@
       border-color var(--duration-fast) var(--ease-standard);
   }
 
-  .chip:hover {
-    background: var(--color-surface-2);
+  @media (hover: hover) {
+    .chip:hover {
+      background: var(--color-surface-2);
+    }
   }
 
   .chip--active,
@@ -348,8 +364,10 @@
       color var(--duration-fast) var(--ease-standard);
   }
 
-  .tab:hover {
-    color: var(--color-text);
+  @media (hover: hover) {
+    .tab:hover {
+      color: var(--color-text);
+    }
   }
 
   .tab[aria-current="page"],
@@ -1126,6 +1144,30 @@
     line-height: var(--leading-normal);
   }
 
+  /* First focusable element on every page: visible only while focused. */
+  .skip-link {
+    position: absolute;
+    top: var(--space-2);
+    left: var(--space-2);
+    z-index: var(--z-toast);
+    display: inline-flex;
+    align-items: center;
+    min-height: var(--tap-min);
+    padding: var(--space-2) var(--space-4);
+    border-radius: var(--radius-md);
+    background: var(--color-surface);
+    color: var(--color-text);
+    border: var(--border-width) solid var(--color-border-strong);
+    box-shadow: var(--shadow-2);
+    font-weight: var(--weight-semibold);
+    text-decoration: none;
+    transform: translateY(-200%);
+  }
+
+  .skip-link:focus {
+    transform: none;
+  }
+
   .visually-hidden {
     position: absolute;
     width: 1px;
@@ -1152,6 +1194,20 @@
 
     .button {
       border: 1px solid ButtonText;
+    }
+
+    /* The checked option is drawn with a background and shadow, which forced
+       colours remove. Inset, so it never overlaps the focus ring, which is
+       drawn outside the span (outline-offset 1px) and replaces this outline
+       on the focused option. */
+    .segmented__option input:checked + span {
+      outline: 2px solid Highlight;
+      outline-offset: -2px;
+    }
+
+    .segmented__option input:checked:focus-visible + span {
+      outline: var(--focus-ring-width) solid Highlight;
+      outline-offset: 1px;
     }
   }
 }

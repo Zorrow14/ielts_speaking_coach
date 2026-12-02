@@ -113,8 +113,10 @@
     text-underline-offset: 0.15em;
   }
 
-  a:not([class]):hover {
-    color: var(--color-accent-hover);
+  @media (hover: hover) {
+    a:not([class]):hover {
+      color: var(--color-accent-hover);
+    }
   }
 
   code,

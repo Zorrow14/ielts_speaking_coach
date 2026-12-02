@@ -165,7 +165,7 @@
     height: 100%;
     min-height: var(--tap-min);
     color: var(--color-text-muted);
-    font-size: 0.6875rem;
+    font-size: 0.75rem;
     font-weight: var(--weight-medium);
     text-decoration: none;
     position: relative;
@@ -297,9 +297,11 @@
     flex: none;
   }
 
-  .nav__link:hover {
-    background: var(--color-surface-2);
-    color: var(--color-text);
+  @media (hover: hover) {
+    .nav__link:hover {
+      background: var(--color-surface-2);
+      color: var(--color-text);
+    }
   }
 
   .nav__link[aria-current="page"],

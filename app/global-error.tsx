@@ -13,6 +13,12 @@ export default function GlobalError({
 }) {
   return (
     <html lang="en">
+      {/* The root layout's viewport export does not apply here, because this
+          replaces the layout. React hoists a <meta> into <head>. No
+          maximum-scale or user-scalable: zoom must stay available. */}
+      <head>
+        <meta name="viewport" content="width=device-width, initial-scale=1" />
+      </head>
       <body
         style={{
           fontFamily: "system-ui, sans-serif",
