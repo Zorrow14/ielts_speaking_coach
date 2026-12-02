@@ -722,6 +722,9 @@
      ===================================================================== */
 
   .result {
+    /* Size container for the criteria columns: they follow the card's own
+       width, not the viewport (the sidebar takes 232px of it). */
+    container: result / inline-size;
     display: flex;
     flex-direction: column;
     gap: var(--space-5);
@@ -857,7 +860,7 @@
     gap: var(--space-3);
   }
 
-  @media (min-width: 40rem) {
+  @container result (min-width: 34rem) {
     .criteria {
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
